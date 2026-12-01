@@ -86,3 +86,32 @@ jobs:
           path: upstream.txt
       - name: Test
         run: pytest -q
+
+  # The pin on duckdb (<next major) protects installers, and the `latest` job
+  # respects it: so the class of breakage this workflow exists to see -- a new
+  # major of a dependency -- is exactly the class it cannot see. This job
+  # installs the newest duckdb even past the pin and is allowed to fail: red
+  # here means "a major is coming that breaks us", with no commit of ours in
+  # the loop. (2026-12-01: DuckDB 2.0 removed relation.fetchone while the pin
+  # read <2, and nothing saw it.)
+  next-duckdb-major:
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.14"
+      - name: Install, with duckdb deliberately past the pin
+        run: |
+          pip install -e .[test,raster,whitebox]
+          pip install --upgrade --no-deps duckdb
+          pip freeze --exclude-editable | grep -i '^duckdb=='
+      - name: Test
+        run: pytest -q

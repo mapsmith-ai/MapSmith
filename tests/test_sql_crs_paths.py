@@ -76,7 +76,7 @@ def test_the_bare_sandbox_lets_proj_read_a_file_outside_the_workspace(ws, init_o
     con = duckdb_engine._connect()
     x = con.sql(
         f"SELECT ST_X(ST_Transform(ST_Point(0, 0), 'EPSG:4326', '+init={init_outside}:1', always_xy := true))"
-    ).fetchone()[0]
+    ).fetchall()[0][0]
     assert x == pytest.approx(777777.0)
     with pytest.raises(duckdb.Error, match="(?i)permission"):
         con.sql(f"SELECT * FROM read_text('{init_outside}')").fetchall()
@@ -358,7 +358,7 @@ def _cwd_grid_probe(tmp_path, runtime, pin):
         probe = (
             "from mapsmith.engines import duckdb_engine\n"
             f"print(duckdb_engine._connect().sql(\"SELECT ST_Y(ST_Transform(ST_Point(12, 45), {source!r}, "
-            "'EPSG:4326', always_xy := true))\").fetchone()[0])\n"
+            "'EPSG:4326', always_xy := true))\").fetchall()[0][0])\n"
         )
     code = (
         "import os\n"
@@ -448,7 +448,7 @@ def test_a_crs_held_only_in_the_native_parquet_type_is_checked(ws, grid_outside)
     # Counterpart: the grid is real and DuckDB's PROJ reads it through the bare sandbox.
     lat = duckdb_engine._connect().sql(
         _LATITUDE.format(g="geometry", source=f"read_parquet('{path}')")
-    ).fetchone()[0]
+    ).fetchall()[0][0]
     assert lat == pytest.approx(47.5, abs=1e-5)
 
     assert any("nadgrids" in text or "shift.gsb" in text for text in crs_policy.declared_srs_texts(path))
@@ -486,7 +486,7 @@ def test_a_hostile_crs_in_a_gdal_format_is_not_handed_to_gdal(ws, grid_outside):
     # Counterpart: GDAL reads the FlatGeobuf's SRS, and PROJ the grid, through the bare sandbox.
     lat = duckdb_engine._connect().sql(
         _LATITUDE.format(g="geom", source=f"ST_Read('{_sql_path(fgb)}')")
-    ).fetchone()[0]
+    ).fetchall()[0][0]
     assert lat == pytest.approx(47.5, abs=1e-5)
 
     for source in (

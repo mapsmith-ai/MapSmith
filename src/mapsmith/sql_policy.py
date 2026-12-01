@@ -308,7 +308,7 @@ def refuse_unchecked_crs_and_paths(query: str, con: Any) -> None:
 
     if workspace.root() is None:
         return
-    raw = con.execute("SELECT json_serialize_sql(?::VARCHAR)", [query]).fetchone()[0]
+    raw = con.execute("SELECT json_serialize_sql(?::VARCHAR)", [query]).fetchall()[0][0]
     tree = json.loads(raw)
     if tree.get("error"):
         raise ValueError(
@@ -322,10 +322,14 @@ def refuse_unchecked_crs_and_paths(query: str, con: Any) -> None:
 def refuse_missing_gdal_layer(query: str, con: Any) -> None:
     """Refuse `ST_Read(..., layer := 'x')` when the dataset has no layer called x.
 
-    DuckDB's spatial extension (1.5.5) kills the process with a segmentation
-    fault on that call, and with it the MCP server: one line of agent-written
-    SQL was a denial of service (audit, 2026-10-25; reproduced on a bare
-    connection, so the defect is upstream). The layer is checked against the
+    DuckDB's spatial extension kills the process with a segmentation
+    fault on that call in every 1.x release we tested, and with it the
+    MCP server: one line of agent-written SQL was a denial of service
+    (audit, 2026-10-25; reproduced on a bare connection, so the defect is
+    upstream). On 2.0.0 the same call raises a clean BinderException
+    instead (measured 2026-12-01 on both versions), so the check stays for
+    whoever installs 1.x and to hand 2.x users a readable refusal rather
+    than the engine's own error. The layer is checked against the
     names `ST_Read_Meta` lists before the statement runs. Applies in every
     mode, because a crash is not a question of file access.
 
@@ -336,7 +340,7 @@ def refuse_missing_gdal_layer(query: str, con: Any) -> None:
     names both, it is refused -- closed, by a scan, because there is no tree
     to read -- and the caller is told to write the SELECT, which is checked.
     """
-    raw = con.execute("SELECT json_serialize_sql(?::VARCHAR)", [query]).fetchone()[0]
+    raw = con.execute("SELECT json_serialize_sql(?::VARCHAR)", [query]).fetchall()[0][0]
     tree = json.loads(raw)
     if tree.get("error"):
         if _LAYER_IN_TEXT.search(query):
@@ -347,7 +351,7 @@ def refuse_missing_gdal_layer(query: str, con: Any) -> None:
             )
         return
     for node in _functions_named(tree, "st_read"):
-        children = node.get("children") or []
+        children = _function_children(node)
         layer = _named_argument(children, "layer")
         if layer is None:
             continue
@@ -361,8 +365,8 @@ def refuse_missing_gdal_layer(query: str, con: Any) -> None:
             )
         layers = con.execute(
             "SELECT [l.name FOR l IN layers] FROM ST_Read_Meta(?::VARCHAR)", [str(path[1])]
-        ).fetchone()
-        names = list(layers[0]) if layers and layers[0] is not None else []
+        ).fetchall()
+        names = list(layers[0][0]) if layers and layers[0][0] is not None else []
         if str(name[1]) not in names:
             raise ValueError(
                 f"ST_Read: {path[1]} has no layer {name[1]!r} (its layers: {names}). Refused before running, "
@@ -414,7 +418,7 @@ def _functions_named(node: Any, wanted: str) -> list[dict[str, Any]]:
 
 def declared_paths(query: str, con: Any) -> list[str]:
     """Dataset paths read by the query, collected from DuckDB's parsed statement."""
-    raw = con.execute("SELECT json_serialize_sql(?::VARCHAR)", [query]).fetchone()[0]
+    raw = con.execute("SELECT json_serialize_sql(?::VARCHAR)", [query]).fetchall()[0][0]
     paths: list[str] = []
     _walk(json.loads(raw), set(), con, paths.append)
     return paths
@@ -437,7 +441,7 @@ def _walk(
     local_ctes = ctes | {str(entry.get("key", "")).lower() for entry in entries}
     if node.get("class") == "FUNCTION":
         name = str(node.get("function_name", "")).lower()
-        children = node.get("children") or []
+        children = _function_children(node)
         if name in _SQL_IN_A_STRING:
             raise ValueError(
                 f"{name}() runs SQL held in a string, which MapSmith cannot read before it runs; "
@@ -484,6 +488,14 @@ def _walk(
         for modifier in modifiers:
             if (modifier.get("type") or {}).get("id") == "VARCHAR" and not modifier.get("is_null"):
                 _check_crs_text("a GEOMETRY type", str(modifier.get("value")))
+    type_expression = node.get("type_expr")
+    if type_expression:
+        # The same modifier in 2.0's serialization: a CAST's type is a TYPE
+        # node whose children hold the argument of GEOMETRY('…').
+        for modifier in type_expression.get("children") or []:
+            constant = _constant(modifier)
+            if constant is not None and constant[0] == "VARCHAR" and constant[1] is not None:
+                _check_crs_text("a GEOMETRY type", str(constant[1]))
     for key, value in node.items():
         if key != "cte_map":
             _walk(value, local_ctes, con, on_path)
@@ -510,11 +522,53 @@ def _walk(
 
 
 def _constant(node: Any) -> tuple[str | None, Any] | None:
-    """(type id, value) of a literal, or None when the node is not one."""
-    if isinstance(node, dict) and node.get("class") == "CONSTANT":
-        value = node.get("value") or {}
-        return (value.get("type") or {}).get("id"), (None if value.get("is_null") else value.get("value"))
-    return None
+    """(type id, value) of a literal, or None when the node is not one.
+
+    Reads both serializations of a constant: up to DuckDB 1.5 it is `value`
+    ({type: {id}, is_null, value}); from 2.0 it is `literal` ({kind, text}),
+    where the kind names the literal class (INTEGER, NUMERIC, STRING, BOOLEAN,
+    NULL_LITERAL) and the text carries the value. The kinds are mapped onto
+    the 1.5 type ids so callers read one vocabulary (measured on both
+    versions, 2026-12-01): STRING becomes VARCHAR, NUMERIC becomes DECIMAL,
+    NULL_LITERAL becomes NULL.
+    """
+    if not isinstance(node, dict) or node.get("class") != "CONSTANT":
+        return None
+    literal = node.get("literal")
+    if literal is not None:
+        kind = str(literal.get("kind", ""))
+        if kind == "NULL_LITERAL":
+            return "NULL", None
+        return _LITERAL_TYPES.get(kind, kind), literal.get("text")
+    value = node.get("value") or {}
+    return (value.get("type") or {}).get("id"), (None if value.get("is_null") else value.get("value"))
+
+
+#: DuckDB 2.0's literal kinds that do not already match the 1.5 type ids.
+_LITERAL_TYPES = {"STRING": "VARCHAR", "NUMERIC": "DECIMAL"}
+
+
+def _function_children(node: dict[str, Any]) -> list[Any]:
+    """The expression children of a FUNCTION node.
+
+    Up to DuckDB 1.5 they are `children`; from 2.0 the node has `arguments`,
+    a list of {name, expression} pairs, and a named argument's name survives
+    as the alias on the expression itself (verified on both spellings of
+    ST_Read's `layer`, 2026-12-01), so unwrapping loses nothing.
+    """
+    arguments = node.get("arguments")
+    if arguments is not None:
+        return [argument.get("expression") for argument in arguments]
+    return node.get("children") or []
+
+
+def _cast_type_name(node: dict[str, Any]) -> str | None:
+    """The target type of a CAST: `cast_type.id` up to DuckDB 1.5,
+    `type_expr.type_name` from 2.0."""
+    cast_type = (node.get("cast_type") or {}).get("id")
+    if cast_type is None:
+        cast_type = (node.get("type_expr") or {}).get("type_name")
+    return cast_type
 
 
 def _check_crs_argument(function: str, child: Any) -> None:
@@ -531,7 +585,7 @@ def _check_crs_argument(function: str, child: Any) -> None:
     if (
         isinstance(child, dict)
         and child.get("class") == "CAST"
-        and (child.get("cast_type") or {}).get("id") == "BOOLEAN"
+        and _cast_type_name(child) == "BOOLEAN"
         and _constant(child.get("child")) is not None
     ):
         return
@@ -563,7 +617,7 @@ def _literal_paths(function: str, child: Any) -> list[str]:
     if constant is not None and constant[0] == "VARCHAR" and constant[1] is not None:
         return [str(constant[1])]
     if isinstance(child, dict) and child.get("function_name") == "list_value":
-        items = [_constant(item) for item in child.get("children") or []]
+        items = [_constant(item) for item in _function_children(child)]
         if all(item is not None and item[0] == "VARCHAR" and item[1] is not None for item in items):
             return [str(item[1]) for item in items]  # type: ignore[index]
     raise ValueError(

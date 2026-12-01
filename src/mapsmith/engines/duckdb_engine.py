@@ -173,11 +173,11 @@ def _axis_order_check(con: Any, used: list[str]) -> verify.Check | None:
     try:
         as_stored = con.sql(
             f"SELECT ST_Area_Spheroid(ST_GeomFromText('{_PROBE_LONLAT}'))"
-        ).fetchone()[0]
+        ).fetchall()[0][0]
         flipped = con.sql(
             "SELECT ST_Area_Spheroid(ST_FlipCoordinates("
             f"ST_GeomFromText('{_PROBE_LONLAT}')))"
-        ).fetchone()[0]
+        ).fetchall()[0][0]
     except Exception:  # noqa: BLE001 — the probe must never break the caller's query
         return None
     if as_stored is None or flipped is None:
@@ -234,7 +234,8 @@ def run_sql(
     # every CRS and dataset path in the statement passes the same two policies
     # as a tool argument, or the statement does not run.
     sql_policy.refuse_unchecked_crs_and_paths(query, con)
-    # A missing layer in ST_Read is a segmentation fault upstream, i.e. a dead
+    # A missing layer in ST_Read is a segmentation fault upstream (up to
+    # 1.5.x; 2.0 raises BinderException — measured 2026-12-01), i.e. a dead
     # server: checked in every mode, after the paths so ST_Read_Meta only opens
     # what the policy above admitted.
     sql_policy.refuse_missing_gdal_layer(query, con)
@@ -274,7 +275,7 @@ def run_sql(
             con.sql(f"COPY ({query}) TO '{_quote(output_path)}' ({_COPY_OPTIONS})")
             count = con.sql(
                 f"SELECT count(*) FROM read_parquet('{_quote(output_path)}')"
-            ).fetchone()[0]
+            ).fetchall()[0][0]
             # SQL is opaque to static analysis: the cheapest honest check is whether
             # the materialized result carries georeference metadata (non-critical —
             # a purely tabular result is legitimate).
@@ -308,7 +309,9 @@ def run_sql(
             result["warnings"] = advisories
         return result
     result = con.sql(query)
-    rows = result.fetchmany(_PREVIEW_ROWS)
+    # fetchmany() is gone in DuckDB 2.0: the capped relation reads the same
+    # first rows without materializing the rest.
+    rows = result.limit(_PREVIEW_ROWS).fetchall()
     # No output file means no manifest, and a preview query is exactly where a
     # caller is deciding whether to trust a number: the advisory has to reach
     # them here too, or it only exists when it is least needed.
@@ -379,12 +382,12 @@ def spatial_join(
         con.sql(f"COPY ({query}) TO '{_quote(output_path)}' ({_COPY_OPTIONS})")
         count = con.sql(
             f"SELECT count(*) FROM read_parquet('{_quote(output_path)}')"
-        ).fetchone()[0]
+        ).fetchall()[0][0]
         # only worth asking when the result is empty: a non-empty join already
         # proves both inputs were populated, and counting via SQL (never a
         # GeoPandas read) keeps the fast path fast
         inputs_populated = count > 0 or all(
-            con.sql(f"SELECT count(*) FROM {_rel(path)}").fetchone()[0] > 0
+            con.sql(f"SELECT count(*) FROM {_rel(path)}").fetchall()[0][0] > 0
             for path in (left_path, right_path)
         )
     if count == 0:

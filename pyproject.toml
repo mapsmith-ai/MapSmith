@@ -49,7 +49,7 @@ dependencies = [
   # Upper bound because DuckDB 2.0 is on the autumn-2026 calendar with breaking
   # changes: without it, the first install after that release can break on its
   # own, with nothing on our side having changed.
-  "duckdb>=1.5,<2",
+  "duckdb>=1.5,<3",
   # Retrieval is a dependency and no longer an extra, and the reason is a
   # measurement rather than a preference. On queries phrased the way a caller
   # actually phrases them -- 35% word overlap with the catalog -- BM25 alone

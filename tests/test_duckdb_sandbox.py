@@ -33,7 +33,7 @@ def test_io_inside_workspace_works(ws):
     con = duckdb_engine._connect()
     target = str(ws / "t.parquet").replace("\\", "/")
     con.execute(f"COPY (SELECT 42 AS v) TO '{target}' (FORMAT parquet)")
-    assert con.sql(f"SELECT v FROM read_parquet('{target}')").fetchone()[0] == 42
+    assert con.sql(f"SELECT v FROM read_parquet('{target}')").fetchall()[0][0] == 42
 
 
 def test_read_outside_workspace_refused(ws, tmp_path):
@@ -84,7 +84,7 @@ def test_the_same_file_is_readable_without_a_workspace(monkeypatch, tmp_path):
     monkeypatch.delenv("MAPSMITH_WORKSPACE", raising=False)
     con = duckdb_engine._connect()
     sql_path = str(target).replace(chr(92), "/")
-    assert con.sql(f"SELECT count(*) FROM ST_Read('{sql_path}')").fetchone()[0] == 1
+    assert con.sql(f"SELECT count(*) FROM ST_Read('{sql_path}')").fetchall()[0][0] == 1
 
 
 def test_extension_install_and_load_refused(ws):
@@ -134,7 +134,7 @@ def test_no_workspace_means_no_sandbox(monkeypatch, tmp_path):
     con = duckdb_engine._connect()
     target = str(tmp_path / "free.parquet").replace("\\", "/")
     con.execute(f"COPY (SELECT 1 AS v) TO '{target}' (FORMAT parquet)")
-    assert con.sql(f"SELECT v FROM read_parquet('{target}')").fetchone()[0] == 1
+    assert con.sql(f"SELECT v FROM read_parquet('{target}')").fetchall()[0][0] == 1
 
 
 def test_run_sql_end_to_end_inside_workspace(ws):
@@ -463,11 +463,11 @@ def test_spatial_still_works_without_a_workspace(tmp_path, monkeypatch):
     """The hardening must not cost the one extension we actually use."""
     monkeypatch.delenv("MAPSMITH_WORKSPACE", raising=False)
     con = duckdb_engine._connect()
-    assert con.sql("SELECT ST_AsText(ST_Point(1, 2)) AS wkt").fetchone()[0] == "POINT (1 2)"
+    assert con.sql("SELECT ST_AsText(ST_Point(1, 2)) AS wkt").fetchall()[0][0] == "POINT (1 2)"
 
     target = str(tmp_path / "free.parquet").replace("\\", "/")
     con.execute(f"COPY (SELECT 1 AS v) TO '{target}' (FORMAT parquet)")
-    assert con.sql(f"SELECT v FROM read_parquet('{target}')").fetchone()[0] == 1
+    assert con.sql(f"SELECT v FROM read_parquet('{target}')").fetchall()[0][0] == 1
 
 
 def test_run_sql_itself_refuses_to_install_an_extension():

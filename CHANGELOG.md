@@ -16,6 +16,33 @@ All notable changes to MapSmith are documented here, in the format of
   52,929 tokens, `execute_plan` alone 33,227, individual operations 28,782 —
   a plan still costs 15.4% more than single calls, so the case for plans stays
   safety, provenance and reproducibility, not tokens.
+- **DuckDB 2.0 is supported; the pin is now `duckdb>=1.5,<3`.** The migration
+  guide removes the result-reading methods of a relation
+  (`fetchone`, `fetchmany`, `execute`, `fetch_df_chunk`) and requires results
+  of `con.execute()` to be drained before `con.sql` runs again, so every read
+  is now drained with `fetchall()` and the `run_sql` preview caps its rows
+  with a limited relation. It also changes what `json_serialize_sql` returns,
+  which `run_sql`'s policy and `calculate_field` read to check statements
+  before they run: functions carry their children under `arguments` as
+  name/expression pairs, constants under `literal` as a class and its text
+  instead of a typed value, and a cast's target type under `type_expr`
+  instead of `cast_type.id`. All three are read in both serializations, so
+  the same checks hold on 1.5.x and on 2.0.0 (shapes measured on both,
+  2026-12-01; a first run of the suite against 2.0.0 gave 103 failures, all
+  of them the `fetchone` cascade or the new shapes, none of them anything
+  else). One upstream change is
+  worth knowing: `ST_Read` of a layer the dataset does not have was a
+  segmentation fault through 1.5.x and is a clean BinderException on 2.0
+  (measured 2026-12-01 on both versions); the pre-check that refuses it stays,
+  so 1.x installs keep their server alive and 2.x users get a readable refusal
+  instead of the engine's error. The spheroid functions (`ST_Area_Spheroid` and
+  siblings) stop running on 2.0, refusing loudly instead of reading coordinates
+  latitude-first silently — the announced `geometry_always_xy` error — so the
+  axis-order advisory's probe treats that refusal as a healthy build and the
+  advisory simply does not fire there, while it still fires on 1.5.x. A weekly CI job, `next-duckdb-major`, installs
+  the DuckDB release beyond the pin and may fail without blocking, so the next
+  major's breaking changes are seen the week they ship rather than the week the
+  pin moves.
 
 ## [0.13.1] - 2026-11-27
 

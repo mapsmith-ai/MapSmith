@@ -29,9 +29,14 @@ TRUTH_M2 = 4424.01
 def _build_reads_latitude_first() -> bool:
     """What this DuckDB build actually does, asked rather than assumed."""
     con = duckdb_engine._connect()
-    as_stored = con.sql(
-        f"SELECT ST_Area_Spheroid(ST_GeomFromText('{REFERENCE}'))"
-    ).fetchone()[0]
+    try:
+        as_stored = con.sql(
+            f"SELECT ST_Area_Spheroid(ST_GeomFromText('{REFERENCE}'))"
+        ).fetchall()[0][0]
+    except Exception:  # noqa: BLE001 — a build that refuses loudly reads no axis order silently
+        # Builds that refuse the function loudly (the announced 2.0 error) no
+        # longer read latitude-first silently, so the advisory is moot there.
+        return False
     return abs(as_stored - TRUTH_M2) > abs(as_stored - 5774.08)
 
 

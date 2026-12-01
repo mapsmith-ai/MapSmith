@@ -110,8 +110,8 @@ def test_persistent_secrets_are_disabled_in_the_connection():
     from mapsmith.engines import duckdb_engine
 
     con = duckdb_engine._connect()
-    assert con.sql("SELECT current_setting('allow_persistent_secrets')").fetchone()[0] is False
-    assert con.sql("SELECT current_setting('allow_unredacted_secrets')").fetchone()[0] is False
+    assert con.sql("SELECT current_setting('allow_persistent_secrets')").fetchall()[0][0] is False
+    assert con.sql("SELECT current_setting('allow_unredacted_secrets')").fetchall()[0][0] is False
     # and the configuration lock makes it a policy rather than a default
     with pytest.raises(duckdb.Error):
         con.execute("SET allow_persistent_secrets = true")

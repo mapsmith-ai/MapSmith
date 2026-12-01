@@ -8,7 +8,7 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
-from .. import readers, verify, workspace
+from .. import readers, sql_policy, verify, workspace
 from ..provenance import InputRecord, ProvenanceRecord
 from .duckdb_engine import _COPY_OPTIONS, _connect, _engine_info, _path_identity, _quote, _rel
 
@@ -80,7 +80,7 @@ def _validate_statement(
         raise ValueError("on_existing must be 'error' or 'replace'")
     if len(query) > _MAX_EXPRESSION_LENGTH:
         raise ValueError("the calculate_field statement is too long")
-    raw = con.execute("SELECT json_serialize_sql(?::VARCHAR)", [query]).fetchone()[0]
+    raw = con.execute("SELECT json_serialize_sql(?::VARCHAR)", [query]).fetchall()[0][0]
     tree = json.loads(raw)
     if tree.get("error"):
         raise ValueError(f"invalid calculate_field expression: {tree.get('error_message', 'parse error')}")
@@ -100,7 +100,7 @@ def _validate_statement(
     if relation is not None:
         expected_raw = con.execute(
             "SELECT json_serialize_sql(?::VARCHAR)", [f"SELECT * FROM {relation}"]
-        ).fetchone()[0]
+        ).fetchall()[0][0]
         expected_from = json.loads(expected_raw)["statements"][0]["node"]["from_table"]
         if _without_query_locations(node.get("from_table")) != _without_query_locations(expected_from):
             raise ValueError("the FROM relation does not match input_path")
@@ -164,31 +164,32 @@ def _validate_expression(node: Any, columns: dict[str, tuple[str, str]], depth: 
         ]
         if len(matches) != 1:
             raise ValueError(f"unknown or ambiguous input column {names[0]!r}")
-        if matches[0][1].upper().split("(", 1)[0] not in _NUMERIC_TYPES | {"BOOLEAN"}:
+        # An all-NULL column carries no values, so it cannot smuggle text into
+        # an arithmetic expression; DuckDB 2.0 reports its type as "NULL".
+        type_id = matches[0][1].upper().split("(", 1)[0].strip('"')
+        if type_id not in _NUMERIC_TYPES | {"BOOLEAN", "NULL"}:
             raise ValueError(f"column {names[0]!r} is not numeric or boolean")
         return
     if kind == "CONSTANT":
-        value = node.get("value") or {}
-        if value.get("is_null"):
+        type_id, value = sql_policy._constant(node)
+        if value is None:
             return
-        type_id = (value.get("type") or {}).get("id")
-        if type_id not in _NUMERIC_TYPES:
+        if type_id not in _NUMERIC_TYPES | {"BOOLEAN"}:
             raise ValueError("calculate_field accepts only numeric, boolean, and null constants")
         return
     if kind == "CAST":
-        child = node.get("child") or {}
-        value = child.get("value") or {}
+        constant = sql_policy._constant(node.get("child"))
         if (
-            (node.get("cast_type") or {}).get("id") == "BOOLEAN"
-            and child.get("class") == "CONSTANT"
-            and (value.get("type") or {}).get("id") == "VARCHAR"
-            and value.get("value") in {"t", "f"}
+            sql_policy._cast_type_name(node) == "BOOLEAN"
+            and constant is not None
+            and constant[0] == "VARCHAR"
+            and constant[1] in {"t", "f"}
         ):
             return
         raise ValueError("calculate_field accepts no explicit casts")
     if kind == "FUNCTION":
         name = str(node.get("function_name", "")).lower()
-        children = node.get("children") or []
+        children = sql_policy._function_children(node)
         if node.get("schema") or node.get("catalog") or node.get("distinct"):
             raise ValueError("calculate_field does not accept function modifiers")
         if node.get("filter") is not None or (node.get("order_bys") or {}).get("orders"):
@@ -197,6 +198,9 @@ def _validate_expression(node: Any, columns: dict[str, tuple[str, str]], depth: 
             valid_arity = len(children) == 2 or (name in {"+", "-"} and len(children) == 1)
         elif name == "nullif":
             valid_arity = len(children) == 2
+        elif name == "if":
+            # 1.5 rewrites IF() to CASE before serialization, 2.0 keeps it.
+            valid_arity = len(children) == 3
         else:
             raise ValueError(f"function {name!r} is not allowed in calculate_field")
         if not valid_arity:
@@ -374,7 +378,7 @@ def calculate_field(
             raise ValueError("calculate_field cannot replace a geometry column")
     query = _statement(relation, destination, expression, on_existing)
     _validate_statement(query, con, columns, destination, on_existing, relation=relation)
-    source_count = con.sql(f"SELECT count(*) FROM {relation}").fetchone()[0]
+    source_count = con.sql(f"SELECT count(*) FROM {relation}").fetchall()[0][0]
     source_geo = _parquet_geo(input_path)
     record = ProvenanceRecord(
         operation="calculate_field",
@@ -412,17 +416,17 @@ def calculate_field(
         )
         missing = con.sql(
             f"SELECT count(*) FROM (({source_relation}) EXCEPT ALL ({target_relation}))"
-        ).fetchone()[0]
+        ).fetchall()[0][0]
         extra = con.sql(
             f"SELECT count(*) FROM (({target_relation}) EXCEPT ALL ({source_relation}))"
-        ).fetchone()[0]
+        ).fetchall()[0][0]
         nonfinite = 0
         output_type = output_columns[destination.lower()][1]
         if output_type.split("(", 1)[0] in _NUMERIC_TYPES and output_type != "BOOLEAN":
             nonfinite = con.sql(
                 f"SELECT count(*) FROM {output_relation} WHERE {excluded} IS NOT NULL "
                 f"AND (isnan(CAST({excluded} AS DOUBLE)) OR isinf(CAST({excluded} AS DOUBLE)))"
-            ).fetchone()[0]
+            ).fetchall()[0][0]
         output_geo = _parquet_geo(output_path)
         source_native = dict(readers.native_geometry_columns(input_path))
         output_native = dict(readers.native_geometry_columns(output_path))
