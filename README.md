@@ -226,7 +226,11 @@ To check it runs before wiring a client, `uvx mapsmith` starts the server on std
 This page describes **0.13.1**, which is what that command installs. Its
 [release notes](CHANGELOG.md#0131---2026-11-27) add a limit on what reading one Parquet input may
 cost: a GeoParquet of 80 kB could take 2 GB to open, and a very compressible layer of several
-million rows is now refused until the operator raises `MAPSMITH_MAX_INPUT_MEMORY`. **New in
+million rows is now refused until the operator raises `MAPSMITH_MAX_INPUT_MEMORY`. **`main` is
+ahead of 0.13.1** — [what is different](CHANGELOG.md#unreleased): the plan tools no longer
+prescribe `validate_plan` before `execute_plan`, and the re-measure of 30 November says a plan
+costs 15.4% more tokens than single calls, so the case for plans stays safety, provenance and
+reproducibility. **New in
 0.13.0** ([release notes](CHANGELOG.md#0130---2026-11-26)): `tin_interpolation`, and a correction
 to `idw_interpolation`, which answered with row numbers for a misspelled, textual or
 null field; a surface made with it from a layer with nulls should be remade. It also fixed the
