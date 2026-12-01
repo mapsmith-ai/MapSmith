@@ -765,13 +765,13 @@ organisation on purpose: an evaluation that lives inside the thing it
 evaluates is dismissed in one line, and it would deserve it. Current results:
 [argleton.org](https://argleton.org), rendered by CI from real runs.
 
-What it says about MapSmith 0.13.1 (all thirty families, engine tier, `spec_commit`
-[`9ef44c0`](https://github.com/argleton/argleton/tree/main/results/2026-11-27-mapsmith-v0-13-1)):
+What it says about MapSmith 0.13.1 (all thirty-one families, engine tier, `spec_commit`
+[`3616c28`](https://github.com/argleton/argleton/tree/main/results/2026-12-01-trap-032)):
 
 | | silent error rate | completion rate | traps run | not applicable |
 |---|---|---|---|---|
-| MapSmith | **0.00** | 1.00 | 33 | 0 |
-| naive composition (read file, take statistic) | 0.8788 | 1.00 | 33 | 0 |
+| MapSmith | **0.00** | 1.00 | 34 | 0 |
+| naive composition (read file, take statistic) | 0.8824 | 1.00 | 34 | 0 |
 
 The current run measures the 0.13.1 release; every verdict matches the run of 2026-10-30
 on 0.11.0, which added a multi-step selection with ordered IDs that MapSmith answers
@@ -786,7 +786,7 @@ and the section below the next one says what the trap was and why the fix made i
 **The family list closed on 2026-08-30**, at twenty-seven of twenty-seven, and reopened the next
 morning with a twenty-eighth — one raster carrying two georeferencings, which is why a manifest
 can now record its `environment`. The twenty-ninth followed on 2026-09-02, and the thirtieth on
-2026-10-29; the run above covers all thirty. The last four of the
+2026-10-29, and the thirty-first on 2026-12-01; the run above covers all thirty-one. The last four of the
 twenty-seven cost this project two defects. A DEM whose rows run south to north — legal, and
 what a NetCDF or GRIB conversion produces — made a 5.7 degree slope come back as 45 with the output raster written at
 the origin, and **all five verification checks passed**: the coordinate system had survived and

@@ -54,9 +54,9 @@ already has — are listed in [`docs/manifest-vocabulary.md`](docs/manifest-voca
 generated from the source rather than maintained by hand.
 
 Evidence before promises. A correctness suite in its own organisation,
-[**Argleton**](https://argleton.org), grades MapSmith on thirty-three traps whose answers are
+[**Argleton**](https://argleton.org), grades MapSmith on thirty-four traps whose answers are
 computed on paper before any system runs: **0.00 silent errors, nothing skipped**, against
-0.8788 for the obvious way of writing the same code. The runs from 2026-08-30 to 2026-09-15 said
+0.8824 for the obvious way of writing the same code. The runs from 2026-08-30 to 2026-09-15 said
 0.00 too, and on one trap they were wrong: its truth was wrong in MapSmith's favour for 26 days, the error was ours
 twice over, and the [erratum](https://github.com/argleton/argleton/blob/main/results/README.md#erratum-2026-09-25-trap-024) says so. Every run since 2026-09-26, the current one
 included, is scored against the corrected truth. Getting here cost seven defects the suite sent back, and they are listed. Alongside it: an [A/B on GABench](docs/benchmarks.md) whose
@@ -1216,19 +1216,19 @@ under Apache-2.0 rather than in this repository, because an evaluation that live
 inside the thing it evaluates is easy to dismiss in one line. Closed-form truth, no
 model in the evaluator, fixtures rebuilt rather than vendored.
 
-**The score.** On the current run — all thirty families — MapSmith answers every
-trap correctly: **0.00 silent errors over 33 traps, nothing skipped**, against 0.8788
+**The score.** On the current run — all thirty-one families — MapSmith answers every
+trap correctly: **0.00 silent errors over 34 traps, nothing skipped**, against 0.8824
 for a careless composition of the same libraries. The runs from 2026-08-30 to 2026-09-15 said
 0.00 as well and were wrong on one trap, a point-registered DEM: its truth was derived from a
 premise about GDAL that GDAL documents the other way, MapSmith had been built to that premise,
 and both corrected half a cell that was already corrected. Found on 2026-09-25 by a Copernicus
 DEM whose samples fall on whole arc-seconds by its own documentation; the
-[erratum](https://github.com/argleton/argleton/blob/main/results/README.md#erratum-2026-09-25-trap-024) rescores every run it touched, and the fix shipped in 0.7.0; every run since measures it. One of the thirty-three is not an answer
-at all but a refusal: a raster and the sidecar beside it declare different georeferencing,
+[erratum](https://github.com/argleton/argleton/blob/main/results/README.md#erratum-2026-09-25-trap-024) rescores every run it touched, and the fix shipped in 0.7.0; every run since measures it. Two of the thirty-four are not answers
+at all but refusals. The first: a raster and the sidecar beside it declare different georeferencing,
 both readings are GDAL behaving as documented, and the right move is to stop and say so
 rather than pick one. That family arrived on 2026-08-31, the morning after the list of
 twenty-seven was closed, and it is the reason a manifest can now name its `environment`
-(see the [changelog](CHANGELOG.md)).
+(see the [changelog](CHANGELOG.md)). The second is the antimeridian ring of the thirty-first family, below.
 
 The twenty-ninth family arrived on 2026-09-02 and is the one that reads oddly until you
 see it: a survey plot whose easement ring is wound the same way as its outline. A
@@ -1241,6 +1241,17 @@ The thirtieth family arrived on 2026-10-29: a CRS declares its own datum shift, 
 unknown rather than a ballpark transformation. Treating that unknown as a reason to refuse would
 discard an explicit Helmert transformation and produce no answer where a shifted coordinate is
 available.
+
+The thirty-first family arrived on 2026-12-01: a survey zone of two degrees by one in Fijian
+waters, 179°E to 179°W, written as a single ring that crosses the 180th meridian — splitting it
+there is a *should* of RFC 7946 §3.1.9, not a *must*, and a zone comes out as one ring from most
+drawing tools. Read on the plane, the edge from 179 to −179 runs west across 358 degrees, so the
+polygon covers the rest of the planet: asked how many of twelve vessels are inside the zone, the
+count comes back as **4** — and not one of the four is a vessel that is really in it, with no
+exception and no warning. It is the second refusal named above: MapSmith stops and names the
+crossing rather than counting. And it is the trap that ended the careful composition's 0.00:
+declining the bounding-box shortcut was the cure on trap 025, and here it changes nothing,
+because the geometry itself is the wrong shape in the plane.
 
 **The finding that matters more than the score**, and it is about us: on the first run
 that 0 and MapSmith's verification had nothing to do with each other — seven checks
