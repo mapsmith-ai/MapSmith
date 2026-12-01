@@ -6,6 +6,17 @@ All notable changes to MapSmith are documented here, in the format of
 
 ## [Unreleased]
 
+### Changed
+
+- **The plan tools no longer prescribe `validate_plan` before `execute_plan`.**
+  `execute_plan` re-validates internally, and the doubled call was measured at
+  +83.8% of the plan's token footprint (13 November 2026); the tool guidance now
+  says the separate call is not required. Re-measured on 30 November 2026 in
+  three arms over the sixteen D-063 chains: `validate_plan` plus `execute_plan`
+  52,929 tokens, `execute_plan` alone 33,227, individual operations 28,782 —
+  a plan still costs 15.4% more than single calls, so the case for plans stays
+  safety, provenance and reproducibility, not tokens.
+
 ## [0.13.1] - 2026-11-27
 
 Records continue to declare `spec_version` `1.0.0-draft.10`; no manifest key is

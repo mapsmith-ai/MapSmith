@@ -288,6 +288,27 @@ does not support the token-efficiency argument for validated plans; that argumen
 must be evaluated separately from their safety, provenance and reproducibility
 benefits. No code-execution percentage is borrowed for this comparison.
 
+## Token footprint of plans, with and without validation (30 November 2026)
+
+The same sixteen cases (54 operations) were re-measured in three arms, adding
+`execute_plan` alone: it re-validates the plan internally, and the tool guidance
+no longer prescribes a prior `validate_plan` call, so the doubled call is not the
+expected traffic anymore. Same method and model as the 13 November measurement;
+payload paths are random, so figures move by a few hundred tokens between runs.
+
+| arm | request tokens | result tokens | total |
+|---|---:|---:|---:|
+| validate + execute plan | 27,000 | 25,929 | **52,929** |
+| execute plan alone | 13,826 | 19,401 | **33,227** |
+| individual operations | 12,769 | 16,013 | **28,782** |
+
+Dropping the separate validation removes 19,702 tokens (-37% of the two-call
+arm), yet the plan still uses **4,445 more tokens than individual calls, a 15.4%
+increase** (1.15×): the typed plan is a larger request than one operation's
+arguments, and its aggregate response is larger than the individual step
+responses. The token-efficiency argument for plans remains unsupported; the case
+for them stays safety, provenance and reproducibility.
+
 ## Setup
 
 - **Benchmark**: [GABench](https://github.com/GeoX-Lab/GABench) — 57 executable

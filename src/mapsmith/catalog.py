@@ -1898,7 +1898,9 @@ OPERATIONS: list[dict[str, Any]] = [
             "input files exist, outputs don't collide, and the CRS of every "
             "intermediate dataset is simulated from the real inputs. Errors carry "
             "stable codes and name the exact step, so a planner can repair the plan "
-            "and retry. Always validate before execute_plan."
+            "and retry. Optional dry run: execute_plan re-validates internally, "
+            "so do not call validate_plan first unless you want to inspect the "
+            "plan without running it."
         ),
         "parameters": [
             {
@@ -1976,8 +1978,9 @@ OPERATIONS: list[dict[str, Any]] = [
         "plan-level manifest tying the chain together",
         "phrasings": "run the whole sequence; do all these steps in order; repeat the same steps for every watershed; one output per polygon in a loop",
         "description": (
-            "Run a validated plan step by step (an invalid plan runs nothing — "
-            "validation is repeated internally). '$step_id' references resolve to "
+            "Run a plan step by step (an invalid plan runs nothing — validation "
+            "is repeated internally, so no separate validate_plan call is "
+            "needed). '$step_id' references resolve to "
             "earlier outputs. Every step writes its own provenance manifest; a "
             "plan-level manifest (<last output>.plan.json) records the plan sha256, "
             "goal, per-step outcomes and timings. Stops at the first failing step, "

@@ -480,7 +480,7 @@ was shown this catalog, because a model handed the entry writes a paraphrase of 
 
 | what the caller declares | candidates left | BM25, found@3 | embeddings, found@3 | **right answer in what comes back** |
 |---|---|---|---|---|
-| nothing — words alone | 82 | 48% | 31% | 48% |
+| nothing — words alone | 82 | 47% | 31% | 47% |
 | what data I have | 54 | 51% | 33% | 52% |
 | + what I want back | 33 | 61% | 52% | 67% |
 | + how many datasets I have | 18 | 66% | 62% | 89% |
@@ -495,6 +495,14 @@ on words alone. BM25 then gained a point on both rows, and not from the new oper
 in the same release the `idw_interpolation` entry began to say what it refuses, and one
 request reaches it by those words. The other three rows are where they were, and the last
 one — what a caller who declares what it knows is handed — did not move.
+
+**The first row moved once more on 2026-11-30, and no operation moved it.** The
+`validate_plan` and `execute_plan` entries stopped prescribing a validation call
+before execution — `execute_plan` revalidates internally, and the doubled call
+was measured at +83.8% of the plan's token footprint — and the rewording alone
+took one point off BM25 and one off delivery on words alone, with embeddings
+unmoved. A row that measures words measures every word, including the ones that
+tell the caller what to do.
 
 **The last row is new on 2026-09-29, and the row above it shows why.** Thirty-one operations
 now take one vector layer to another, one more than the threshold below, so a caller who
@@ -515,7 +523,7 @@ number that had never been reproducible on a machine without the model,
 published under a sentence promising it could be checked.
 
 The two also differ in a way worth seeing. In this run BM25 leads at every
-declaration level, by seventeen points on words alone. The embedding engine earns its
+declaration level, by sixteen points on words alone. The embedding engine earns its
 place on the phrasings it has never seen, not on the ranking once the set is small.
 
 The last column reports whether the accepted answer appears in the returned payload:

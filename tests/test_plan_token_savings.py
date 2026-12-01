@@ -30,10 +30,12 @@ def test_plan_token_savings_report_reconciles_all_sixteen_cases():
     for case in cases:
         assert case["operations"] > 0
         assert case["plan"]["executed"] is True
+        assert case["execute_only"]["executed"] is True
         assert case["single"]["executed"] is True
         assert case["plan"]["calls"] == 2
+        assert case["execute_only"]["calls"] == 1
         assert case["single"]["calls"] == case["operations"]
-        for arm_name in ("plan", "single"):
+        for arm_name in ("plan", "execute_only", "single"):
             arm = case[arm_name]
             for kind in ("requests", "results"):
                 assert arm[kind]["characters"] > 0
@@ -43,7 +45,7 @@ def test_plan_token_savings_report_reconciles_all_sixteen_cases():
     summary = artifact["summary"]
     assert summary["cases"] == len(cases)
     assert summary["operations"] == sum(case["operations"] for case in cases)
-    for arm_name in ("plan", "single"):
+    for arm_name in ("plan", "execute_only", "single"):
         for kind in ("requests", "results"):
             assert summary[arm_name][kind]["characters"] == sum(
                 case[arm_name][kind]["characters"] for case in cases
@@ -52,9 +54,14 @@ def test_plan_token_savings_report_reconciles_all_sixteen_cases():
                 case[arm_name][kind]["tokens"] for case in cases
             )
     plan_tokens = sum(total(case["plan"]) for case in cases)
+    execute_only_tokens = sum(total(case["execute_only"]) for case in cases)
     single_tokens = sum(total(case["single"]) for case in cases)
     assert summary["tokens_saved"] == single_tokens - plan_tokens
     assert summary["savings_fraction"] == pytest.approx((single_tokens - plan_tokens) / single_tokens)
+    assert summary["tokens_saved_execute_only"] == single_tokens - execute_only_tokens
+    assert summary["savings_fraction_execute_only"] == pytest.approx(
+        (single_tokens - execute_only_tokens) / single_tokens
+    )
 
 
 def test_tool_calls_use_the_same_envelopes_as_mcp():
@@ -93,7 +100,7 @@ def test_run_pins_a_relative_artifact_before_cases_change_the_cwd(tmp_path, monk
             "requests": {"characters": 1, "tokens": 1, "sha256": "0" * 64},
             "results": {"characters": 1, "tokens": 1, "sha256": "1" * 64},
         }
-        return {"index": index, "operations": 1, "plan": arm, "single": arm}
+        return {"index": index, "operations": 1, "plan": arm, "execute_only": arm, "single": arm}
 
     monkeypatch.setattr("plan_token_savings.measure_case", measure_case)
     run(Path("savings.json"))

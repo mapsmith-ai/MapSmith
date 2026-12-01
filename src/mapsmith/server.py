@@ -704,9 +704,11 @@ def watershed(dem_path: str, pour_points_path: str, output_path: str) -> dict[st
 
 @mcp.tool(annotations=_READONLY)
 def validate_plan(plan: Plan) -> dict[str, Any]:
-    """Statically validate a multi-step geoprocessing plan BEFORE running anything.
+    """Dry-run check for a multi-step geoprocessing plan — OPTIONAL, not a required step before execute_plan.
 
-    Write the plan as steps in execution order; each step has a unique id, an
+    execute_plan re-validates internally, so call this only when you want to
+    inspect or debug a plan without running it. Write the plan as steps in
+    execution order; each step has a unique id, an
     operation name from list_operations, and its arguments. Use "$step_id" as an
     argument value to consume the output dataset of an earlier step. Checks:
     operations exist and are installed, arguments complete and well-typed,
@@ -757,7 +759,8 @@ def execute_plan(plan: Plan, repair: RepairRequest | None = None) -> dict[str, A
     (<last output>.plan.json, with the plan sha256 and per-step outcomes) ties
     them together. Execution stops at the first failing step; outputs already
     produced stay on disk with their manifests. Same plan format as
-    validate_plan — validate first, then execute.
+    validate_plan, which is re-run internally here: calling validate_plan
+    first is NOT required and only doubles the token cost.
 
     A `step_warnings` key in the response means the plan ran but some step
     produced a suspicious result (an empty output, non-overlapping inputs):
