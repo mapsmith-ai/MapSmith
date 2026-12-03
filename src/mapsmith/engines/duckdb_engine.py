@@ -14,7 +14,7 @@ from typing import Any
 
 import duckdb
 
-from .. import readers, sql_policy, verify, workspace
+from .. import limits, readers, sql_policy, verify, workspace
 from ..provenance import InputRecord, ProvenanceRecord
 
 _PREVIEW_ROWS = 50
@@ -273,6 +273,12 @@ def run_sql(
         # raised left the result on disk and nothing beside it (measured 2026-09-25).
         with verify.audit_on_failure(record, output_path, []):
             con.sql(f"COPY ({query}) TO '{_quote(output_path)}' ({_COPY_OPTIONS})")
+            # SQL is opaque to static analysis, so the output cannot be priced
+            # before it exists: the read-back backstop refuses a result the
+            # server could not afford to read itself. Raising here leaves the
+            # file on disk with a manifest that says the operation did not
+            # complete — the audit context above is what keeps that promise.
+            readers.refuse_costly_parquet(output_path)
             count = con.sql(
                 f"SELECT count(*) FROM read_parquet('{_quote(output_path)}')"
             ).fetchall()[0][0]
@@ -350,9 +356,11 @@ def spatial_join(
     if predicate not in predicates:
         raise ValueError(f"predicate must be one of {sorted(predicates)}, got {predicate!r}")
     # DuckDB streams the inputs; the output is read back whole to be verified,
-    # and it holds the left layer's rows at least once for every match.
-    readers.refuse_costly_input(left_path)
-    readers.refuse_costly_input(right_path)
+    # and it holds the left layer's rows at least once for every match. The
+    # per-row prices come from the same counting pass that refuses an input
+    # the engine may not read.
+    left_value, left_numbers, left_disk = readers.estimated_row_bytes(left_path)
+    right_value, right_numbers, right_disk = readers.estimated_row_bytes(right_path)
     con = _connect()
     left_crs = verify.probe_crs(left_path)
     record = ProvenanceRecord(
@@ -378,11 +386,26 @@ def spatial_join(
         JOIN {_rel(right_path)} AS r
           ON {fn}(l.geometry, r.geometry)
     """
+    # The fan-out is counted and priced before anything is written: the count
+    # comes from the engine that will do the write, so it costs one query and
+    # no materialisation. The refusal is OUTSIDE the audit context — nothing
+    # was written, so there is nothing to account for.
+    with verify.audit_on_failure(record, output_path, []):
+        count = con.sql(f"SELECT count(*) FROM ({query})").fetchall()[0][0]
+    if count:
+        # The right side is priced whole, though the query keeps only its
+        # attributes: one geometry column does not change the order of the
+        # answer, and under-pricing is the side this check exists on.
+        limits.refuse_too_costly_a_write(
+            count,
+            count * (left_value + right_value),
+            left_disk + right_disk,
+            output_path,
+            "spatial_join",
+            number_bytes=count * (left_numbers + right_numbers),
+        )
     with verify.audit_on_failure(record, output_path, []):
         con.sql(f"COPY ({query}) TO '{_quote(output_path)}' ({_COPY_OPTIONS})")
-        count = con.sql(
-            f"SELECT count(*) FROM read_parquet('{_quote(output_path)}')"
-        ).fetchall()[0][0]
         # only worth asking when the result is empty: a non-empty join already
         # proves both inputs were populated, and counting via SQL (never a
         # GeoPandas read) keeps the fast path fast

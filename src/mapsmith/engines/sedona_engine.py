@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from .. import readers, verify
+from .. import limits, readers, verify
 from ..provenance import InputRecord, ProvenanceRecord
 
 
@@ -51,40 +51,67 @@ def spatial_join(
         "(the router only takes this path when both inputs already match)",
     }
 
-    def _load(path: str, view: str) -> None:
+    def _load(path: str, view: str) -> tuple[float, float, int]:
         # As in the DuckDB join: the engine streams, the read-back does not.
-        readers.refuse_costly_input(path)
+        # The counting pass that prices the per-row cost is also the one that
+        # refuses an input the engine may not read.
+        cost = readers.estimated_row_bytes(path)
         if str(path).lower().endswith(".parquet"):
             sd.read_parquet(path).to_view(view)
         else:
             sd.read_pyogrio(path).to_view(view)
+        return cost
 
-    _load(left_path, "l")
-    _load(right_path, "r")
+    left_value, left_numbers, left_disk = _load(left_path, "l")
+    _right_value, _right_numbers, right_disk = _load(right_path, "r")
     fn = predicates[predicate]
-    result = sd.sql(f"SELECT l.* FROM l JOIN r ON {fn}(l.geometry, r.geometry)")
-    result.to_parquet(output_path)
+    # Counted before anything is written, like the DuckDB path: the fan-out is
+    # priced against what the inputs pay for. Only the left side's columns are
+    # written (SELECT l.*), so only its per-row cost prices a row — but both
+    # sides' sizes entitle the call.
     count = sd.sql(
         "SELECT count(*) FROM l JOIN r ON " + f"{fn}(l.geometry, r.geometry)"
     ).to_pandas()
     feature_count = int(count.iloc[0, 0])
-    # only when the result is empty: a non-empty join already proves the inputs
-    # were populated, and each count is another distributed job
-    inputs_populated = feature_count > 0 or all(
-        int(sd.sql(f"SELECT count(*) FROM {view}").to_pandas().iloc[0, 0]) > 0
-        for view in ("l", "r")
-    )
-    checks = verify.verify_vector_output(
+    if feature_count:
+        limits.refuse_too_costly_a_write(
+            feature_count,
+            feature_count * left_value,
+            left_disk + right_disk,
+            output_path,
+            "spatial_join",
+            number_bytes=feature_count * left_numbers,
+        )
+    # The write stays inside the audit context: if it or the empty-input counts
+    # raise, the manifest records the attempt instead of losing it.
+    with verify.audit_on_failure(record, output_path, []):
+        result = sd.sql(f"SELECT l.* FROM l JOIN r ON {fn}(l.geometry, r.geometry)")
+        result.to_parquet(output_path)
+        # only when the result is empty: a non-empty join already proves the inputs
+        # were populated, and each count is another distributed job
+        inputs_populated = feature_count > 0 or all(
+            int(sd.sql(f"SELECT count(*) FROM {view}").to_pandas().iloc[0, 0]) > 0
+            for view in ("l", "r")
+        )
+    # through audited() like every other writer: the verification reads the
+    # output back, and that read can refuse a file the server cannot afford to
+    # hold — the manifest has to exist even then, or the one error message that
+    # explains the refusal would leave no audit trail
+    manifest, extras = verify.audited(
+        record,
         output_path,
-        expect_crs=left_crs if left_crs != verify.UNKNOWN_CRS else None,
-        on_empty="warn" if inputs_populated else "ignore",
+        operation="spatial_join",
+        checks_fn=lambda: verify.verify_vector_output(
+            output_path,
+            expect_crs=left_crs if left_crs != verify.UNKNOWN_CRS else None,
+            on_empty="warn" if inputs_populated else "ignore",
+        ),
+        repair=False,  # the join's geometry comes straight from the inputs
     )
-    manifest = record.add_verification(checks).finish().write_for(output_path)
-    verify.enforce(checks, "spatial_join")
     return {
         "output": str(output_path),
         "feature_count": feature_count,
-        "provenance": str(manifest),
+        "provenance": manifest,
         "verified": True,
-        **verify.result_extras(checks),
+        **extras,
     }

@@ -17,7 +17,7 @@ import geopandas as gpd
 import pandas as pd
 import shapely
 
-from .. import antimeridian, datum, readers, stacks, verify
+from .. import antimeridian, datum, limits, readers, stacks, verify
 from .. import catalog as _catalog
 from ..provenance import (
     AREAS_MEASURED_ON,
@@ -796,6 +796,12 @@ def merge(input_paths: list[str], output_path: str) -> dict[str, Any]:
         raise ValueError(
             f"merge_layers needs at least two input layers, got {len(input_paths)}"
         )
+    # The limit answers "may this input be read" per input, and a merge holds
+    # all of them at once: layers that pass one at a time can exceed the
+    # budget together. Asked before anything is read.
+    limits.refuse_too_costly_a_hold(
+        [readers.estimated_read_cost(p) for p in input_paths], "merge_layers"
+    )
     frames = [_read(p) for p in input_paths]
     record = ProvenanceRecord(
         operation="merge_layers",
@@ -1394,6 +1400,102 @@ def measure_area(
     return result
 
 
+#: Geometries asked of the spatial index at a time when counting a join's
+#: matches. The index answers with two int64 per match, and the pairs of one
+#: batch are materialised together: a full cross-match asked in one call was
+#: 16 bytes a pair for the whole result, enough to end the process before the
+#: refusal the count exists to reach (geo-review, 2026-12).
+_MATCH_COUNT_BATCH = 1024
+
+#: Pairs one index query may materialise, about 128 MB as two int64 columns.
+#: Bounding the geometries asked bounds nothing on its own: a batch asked
+#: against a dense index returns a pair for every geometry it holds, so the
+#: batch shrinks with the indexed side, down to one geometry (geo-review,
+#: 2026-12).
+_MATCH_COUNT_MAX_PAIRS = 8_000_000
+
+#: Geometries whose WKB is measured at a time when pricing a frame's rows:
+#: the same reason as the match count, one materialisation down.
+_WKB_MEASURE_BATCH = 1024
+
+
+def _match_count(
+    left: gpd.GeoDataFrame,
+    right: gpd.GeoDataFrame,
+    predicate: str,
+    *,
+    stop_above: int | None = None,
+) -> int:
+    """Rows an inner spatial join would produce, counted on the spatial index.
+
+    The index answers with the index pairs and no joined frame is ever built:
+    the count is exactly what `gpd.sjoin(..., how="inner")` would return, at
+    the price of the query alone. `within` is asked the other way round, as
+    the join itself asks it: left-within-right is right-contains-left. With
+    `stop_above` the count stops at the first batch past it — a lower bound is
+    all a refusal needs, and the pairs it skips are exactly the ones that made
+    counting as expensive as joining.
+    """
+    if predicate == "within":
+        tree, queried, asked, indexed = left.sindex, right.geometry, "contains", len(left)
+    else:
+        tree, queried, asked, indexed = right.sindex, left.geometry, predicate, len(right)
+    batch = max(1, min(_MATCH_COUNT_BATCH, _MATCH_COUNT_MAX_PAIRS // max(indexed, 1)))
+    total = 0
+    for start in range(0, len(queried), batch):
+        pairs = tree.query(queried.iloc[start : start + batch], predicate=asked)
+        total += int(pairs.shape[1])
+        if stop_above is not None and total > stop_above:
+            return total
+    return total
+
+
+def _match_stop_above(allowance: int, value_bytes: float, number_bytes: float) -> int:
+    """Row count past which a join's output is certainly over `allowance`.
+
+    The refusal prices `int(rows * per-unit)` while a plain threshold would
+    divide the untruncated rate: the gap is under one value byte and one
+    number byte a row, so the threshold is set that much past the allowance
+    and `count > stop` implies the refusal fires (geo-review, 2026-12 — at
+    the boundary a partial count could pass where the exact price refuses).
+    """
+    per_row = (
+        limits.INPUT_MEMORY_PER_ROW
+        + value_bytes * limits.INPUT_MEMORY_PER_VALUE_BYTE
+        + number_bytes * limits.INPUT_MEMORY_PER_NUMBER_BYTE
+    )
+    margin = limits.INPUT_MEMORY_PER_VALUE_BYTE + limits.INPUT_MEMORY_PER_NUMBER_BYTE
+    return int((allowance + margin) / per_row)
+
+
+def _frame_row_bytes(frame: gpd.GeoDataFrame, *, include_geometry: bool) -> tuple[float, float]:
+    """``(value bytes per row, number bytes per row)`` of a frame already read.
+
+    Priced in the units of `limits.estimated_read_memory`: geometries by their
+    WKB, columns of numbers by their width, everything else by the memory it
+    actually holds. The right side of an inner sjoin keeps no geometry of its
+    own, so it is priced without one.
+    """
+    value_bytes = 0
+    number_bytes = 0
+    for name in frame.columns:
+        if name == frame.geometry.name:
+            if include_geometry:
+                for start in range(0, len(frame), _WKB_MEASURE_BATCH):
+                    value_bytes += int(
+                        frame.geometry.iloc[start : start + _WKB_MEASURE_BATCH]
+                        .to_wkb()
+                        .str.len()
+                        .sum()
+                    )
+        elif pd.api.types.is_numeric_dtype(frame[name]):
+            number_bytes += int(frame[name].dtype.itemsize) * len(frame)
+        else:
+            value_bytes += int(frame[name].memory_usage(index=False, deep=True))
+    rows = max(len(frame), 1)
+    return value_bytes / rows, number_bytes / rows
+
+
 def spatial_join(
     left_path: str, right_path: str, output_path: str, predicate: str = "intersects"
 ) -> dict[str, Any]:
@@ -1433,6 +1535,33 @@ def spatial_join(
         chosen=chosen,
     )
     pre += verify.verify_input_pairs("spatial_join", left_path=left, right_path=right)
+    # The fan-out is counted on the spatial index and priced before any joined
+    # row exists: two layers that pass the input limit one at a time can match
+    # into a result neither pays for. Measured on the frames as read — the
+    # right one AFTER the CRS alignment, and without its geometry, which an
+    # inner sjoin does not keep. Refusal here leaves no file and no manifest.
+    left_value, left_numbers = _frame_row_bytes(left, include_geometry=True)
+    right_value, right_numbers = _frame_row_bytes(right, include_geometry=False)
+    inputs_disk = readers.bytes_on_disk(left_path) + readers.bytes_on_disk(right_path)
+    # The count stops once it is past what the allowance could pay for: over
+    # that line the answer is a refusal either way, and counting on would cost
+    # the pairs the limit exists to avoid (geo-review, 2026-12).
+    stop_above = _match_stop_above(
+        limits.input_memory_allowance(inputs_disk),
+        left_value + right_value,
+        left_numbers + right_numbers,
+    )
+    count = _match_count(left, right, predicate, stop_above=stop_above)
+    if count:
+        limits.refuse_too_costly_a_write(
+            count,
+            count * (left_value + right_value),
+            inputs_disk,
+            output_path,
+            "spatial_join",
+            number_bytes=count * (left_numbers + right_numbers),
+            complete=count <= stop_above,
+        )
     with verify.audit_on_failure(record, output_path, pre):
         joined = gpd.sjoin(left, right, predicate=predicate, how="inner")
         joined = joined.drop(columns=[c for c in ("index_right",) if c in joined.columns])

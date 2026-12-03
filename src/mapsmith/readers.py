@@ -352,18 +352,23 @@ def read_vector(path: str) -> gpd.GeoDataFrame:
     return _checked(gpd.read_file(path), path)
 
 
-def _refuse_more_rows_than_the_file_pays_for(path: str) -> None:
+def _refuse_more_rows_than_the_file_pays_for(path: str) -> tuple[int, int, int, int]:
     """The one input format whose size on disk does not bound what reading it costs.
 
     Parquet stores a repeated value once, so a file of rows that are all alike
     is kilobytes for millions of them, and every one becomes a geometry object
-    in memory. Here and not in :func:`_read_geoparquet`: verification reads
-    back outputs MapSmith wrote itself through :func:`read_vector_or_table`,
-    and refusing to read an output back would lose its checks. That read-back
-    is therefore not limited, and an output can be larger than its inputs (a
-    join's fan-out): `SECURITY.md` declares it.
+    in memory. Here and not in :func:`_read_geoparquet`: every reader comes
+    through one of the two call sites, and the engines that open a Parquet
+    themselves call the same check through :func:`refuse_costly_input`.
+
+    Verification's read-back is counted too: the joins price their fan-out
+    before writing, but an estimate made of averages can underprice what the
+    rows hold, and operations with no pre-count write whatever they write. An
+    output MapSmith cannot afford to read back is an output it cannot report
+    as verified — the refusal lands in the manifest as the operation's
+    failure, with the file left on disk.
     """
-    refuse_costly_parquet(path)
+    return refuse_costly_parquet(path)
 
 
 def _bytes_on_disk(file: Path) -> int:
@@ -390,6 +395,40 @@ def _bytes_on_disk(file: Path) -> int:
     else:
         allocated = getattr(file.stat(), "st_blocks", 0) * 512
     return min(length, allocated) if allocated else length
+
+
+def bytes_on_disk(path: str) -> int:
+    """What a dataset occupies on disk: :func:`_bytes_on_disk` for a file, the
+    sum over its files for a directory dataset. For callers that price an
+    operation against the bytes its inputs occupy (`limits` allowances) —
+    never `st_size`, which a sparse file inflates into unearned allowance.
+    """
+    file = Path(path)
+    if file.is_dir():
+        # A directory dataset is read through the dataset reader, which skips
+        # members whose name starts with `_` or `.`: bytes the reader never
+        # opens must not earn the allowance they multiply (geo-review,
+        # 2026-12 — a payload in `_ignored/` took a refused join back under
+        # the limit). A directory no dataset reader recognises counts whole.
+        try:
+            import pyarrow.dataset as ds
+
+            members = [Path(member) for member in ds.dataset(path, format="parquet").files]
+        except (OSError, ValueError, RuntimeError):
+            # Fallback for a directory no dataset reader recognises: count
+            # everything EXCEPT what any dataset reader would skip — the
+            # fallback must not reintroduce the invisible bytes it exists to
+            # exclude (geo-review, 2026-12).
+            members = [
+                member
+                for member in file.rglob("*")
+                if member.is_file()
+                and not any(
+                    part.startswith(("_", ".")) for part in member.relative_to(file).parts
+                )
+            ]
+        return sum(_bytes_on_disk(member) for member in members)
+    return _bytes_on_disk(file)
 
 
 #: Bytes a value of each fixed-width Parquet physical type decodes to. A
@@ -610,7 +649,7 @@ def _dictionary_lengths(keeping: Any, index: int, columns: dict[str, int]) -> di
     return longest
 
 
-def refuse_costly_input(path: str) -> None:
+def refuse_costly_input(path: str) -> tuple[int, int, int, int] | None:
     """For an engine that opens an input itself: the check this reader makes.
 
     `calculate_field` and the DuckDB and Sedona joins hand the file to another
@@ -618,12 +657,16 @@ def refuse_costly_input(path: str) -> None:
     million identical rows in 30 kB went through `calculate_field` to
     `verified: true` at 926 MB (audit). Only Parquet is counted, here as in
     :func:`read_vector`.
+
+    Returns what the counting pass found — ``(rows, value bytes, number bytes,
+    bytes on disk)`` — or None for a format whose read its size on disk bounds.
     """
     if str(path).lower().endswith(".parquet"):
-        refuse_costly_parquet(path)
+        return refuse_costly_parquet(path)
+    return None
 
 
-def refuse_costly_parquet(path: str) -> None:
+def refuse_costly_parquet(path: str) -> tuple[int, int, int, int]:
     """Refuse a Parquet input that would take more memory to read than it may.
 
     Every path that opens a caller's Parquet comes here first: this reader,
@@ -712,9 +755,67 @@ def refuse_costly_parquet(path: str) -> None:
             count(plain, index, ordinary, rows_at_once)
         for name in repeated:
             count(keeping, index, [name], _COUNTING_BATCH_ROWS)
-    refuse_if_over(
-        values + max(read, declared) + objects // limits.INPUT_MEMORY_PER_VALUE_BYTE, complete=True
-    )
+    counted = values + max(read, declared) + objects // limits.INPUT_MEMORY_PER_VALUE_BYTE
+    refuse_if_over(counted, complete=True)
+    # What the join pre-counts and the merge sum are priced from: returning the
+    # count costs nothing, it was made anyway.
+    return rows, counted, numbers, on_disk
+
+
+def estimated_row_bytes(path: str) -> tuple[float, float, int]:
+    """``(value bytes per row, number bytes per row, bytes on disk)`` for a join's pre-count.
+
+    The join counts its matches before writing and prices each output row as
+    the average input row. For Parquet the counting pass has just made those
+    numbers, and making them refuses an input the engine may not read — the
+    same enforcement :func:`refuse_costly_input` always carried. For every
+    other format the size on disk bounds the read, so the per-row cost is the
+    file spread over its rows in the units of the estimate (held memory is
+    about the disk size); a driver that cannot count rows cheaply prices them
+    at zero and lets the read-back be the net for that case.
+    """
+    if str(path).lower().endswith(".parquet"):
+        rows, values, numbers, on_disk = refuse_costly_parquet(path)
+        if not rows:
+            return 0.0, 0.0, on_disk
+        return values / rows, numbers / rows, on_disk
+    on_disk = bytes_on_disk(path)
+    import pyogrio
+
+    try:
+        # Cheap metadata answers -1 where counting costs a scan (GML, MapInfo):
+        # taken as a row count, that minus priced every output row NEGATIVELY
+        # and turned the join's pre-count off (security audit, 2026-12). The
+        # count is forced; one scan of this file is bounded by its size.
+        rows = int(pyogrio.read_info(path, force_feature_count=True).get("features") or 0)
+    except (OSError, ValueError, RuntimeError):
+        # Every pyogrio error derives from RuntimeError; a driver that cannot
+        # count the rows cheaply prices them at zero, and the read-back is the
+        # net for that case.
+        rows = 0
+    if rows < 0:
+        raise ValueError(
+            f"{path} cannot be sized before it is read: its driver cannot count "
+            "its rows, so a join cannot price what writing the result would "
+            "cost. Join it with engine='geopandas', which prices the frames it "
+            "actually reads."
+        )
+    if not rows:
+        return 0.0, 0.0, on_disk
+    return on_disk / (limits.INPUT_MEMORY_PER_VALUE_BYTE * rows), 0.0, on_disk
+
+
+def estimated_read_cost(path: str) -> tuple[int, int]:
+    """``(estimated bytes to read it, bytes on disk)``, for a merge's sum.
+
+    Parquet is priced by the counting pass; every other format cannot hide
+    what it holds, so its read costs about what it occupies.
+    """
+    if str(path).lower().endswith(".parquet"):
+        rows, values, numbers, on_disk = refuse_costly_parquet(path)
+        return limits.estimated_read_memory(rows, values, numbers), on_disk
+    on_disk = bytes_on_disk(path)
+    return on_disk, on_disk
 
 
 def read_named_layer(path: str, layer: str) -> gpd.GeoDataFrame:
@@ -772,6 +873,10 @@ def read_vector_or_table(path: str) -> gpd.GeoDataFrame:
     lower = str(path).lower()
     if lower.endswith(".parquet"):
         _refuse_declared(path)
+        # The backstop: an output the server cannot afford to read back cannot
+        # be reported as verified. The joins price their fan-out before
+        # writing; this is the net for every path that writes without one.
+        _refuse_more_rows_than_the_file_pays_for(path)
         return _checked(_read_geoparquet(path, allow_no_geometry=True), path)
     if lower.endswith(".gpkg"):
         stem = Path(path).stem

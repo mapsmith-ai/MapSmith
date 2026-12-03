@@ -144,13 +144,17 @@ def test_a_directory_is_counted_from_the_files_that_will_be_read_not_from_their_
     assert len(readers.read_vector(str(folder))) == 5001
 
 
-def test_verification_reads_back_an_output_whatever_it_holds(monkeypatch, tmp_path):
-    """The limit is on inputs. Refusing to read an output back would lose its
-    checks, so that read is not limited — and an output can be larger than its
-    inputs, which `SECURITY.md` declares rather than this test pretending not."""
+def test_verification_read_back_is_limited_like_any_other_read(monkeypatch, tmp_path):
+    """The read-back used to be exempt: the limit was on inputs, and an output
+    can be larger than its inputs (a join's fan-out), so a fanned-out output
+    was read back whole to be verified whatever it weighed. The joins now count
+    their matches before writing, and the read-back asks the same question of
+    an output as of an input — what an operation cannot afford to verify it
+    cannot report as verified."""
     path = _repeated(tmp_path / "output.parquet", 5000)
     monkeypatch.setenv(limits.MAX_INPUT_MEMORY_ENV, "1000000")
-    assert len(readers.read_vector_or_table(path)) == 5000
+    with pytest.raises(ValueError, match=r"holds 5,000 rows"):
+        readers.read_vector_or_table(path)
 
 
 def test_an_operation_refuses_through_the_reader_and_writes_nothing(monkeypatch, tmp_path):

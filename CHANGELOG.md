@@ -6,6 +6,30 @@ All notable changes to MapSmith are documented here, in the format of
 
 ## [Unreleased]
 
+### Fixed
+
+- **A join's fan-out and a merge's whole read slipped past the input memory
+  limit.** The limit answered "may this input be read" per input, so a join of
+  a thousand points with a thousand overlapping polygons wrote a million rows
+  from two files of 13 kB — each input passed with room — and `merge_layers`
+  held inputs at once that were only affordable one at a time; and the
+  read-back that verifies an output was exempt from the cost check, so such an
+  output was read whole whatever it weighed. Each join now counts its matches
+  before writing (a SQL count on the DuckDB and Sedona paths, the spatial
+  index's pairs on the GeoPandas one), prices a result row from the input rows
+  and refuses a result it could not afford to read back — before anything is
+  written, so no file and no manifest remain; a merge is refused when the sum
+  of its inputs' estimated reads is over the allowance their sizes on disk
+  entitle the call to; and the verification read-back of a Parquet output
+  passes the same counting pass as any other read, the net for writers with no
+  pre-count and for skewed joins an average row price gets wrong — where that
+  refusal lands, the output stays on disk and the manifest records that the
+  operation raised. `run_sql`'s COPY output passes the same net as soon as
+  the last row exists; a format whose driver would not count its rows for a
+  cheap info call (GML, MapInfo) is counted for real before it is priced —
+  and a price that comes out impossible, negative or infinite, is refused
+  rather than written blind.
+
 ### Changed
 
 - **The plan tools no longer prescribe `validate_plan` before `execute_plan`.**

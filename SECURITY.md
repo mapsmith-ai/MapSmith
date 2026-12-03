@@ -512,19 +512,42 @@ and the DuckDB and Sedona joins, which hand the file to another engine and
 then read their own output back whole, ask first too. Unbounded in every
 release up to 0.13.0, and found by our own review after it, not reported.
 
+**What an operation writes** is bounded too, against what its inputs pay for.
+The limit is per input, and a join of a thousand points with a thousand
+polygons that all overlap writes a million rows from two files of 13 kB. Each
+join now counts its matches before writing — a SQL count for the DuckDB and
+Sedona engines, the spatial index's pairs in bounded batches for the
+GeoPandas one, stopping as soon as the count is past the allowance, so the
+check itself cannot cost the memory it exists to save — prices a result row
+from the input rows, and refuses to write a result it could not afford to
+read back and verify; the refusal happens before anything is written, so no
+file and no manifest are left behind. The allowance is sized on the bytes
+the dataset reader will actually open: members of a Parquet directory whose
+names the reader skips earn nothing. `merge_layers`, which
+holds all its inputs at once, is refused when their reads are only affordable
+one at a time. And the read-back that verifies a Parquet output answers the
+same question as any other read, as the net for every writer that has no
+pre-count and for the estimates an average gets wrong — a skewed join whose
+mean row is small and whose matched rows are all large passes the pre-count
+and is caught here: the output stays on disk and the manifest records that
+the operation raised, rather than a `verified: true` the process could not
+afford to compute.
+
 Not covered, and measured where it could be:
 
-- **What an operation writes.** The limit is on each input, not on the call.
-  A join of a thousand points with a thousand polygons that all overlap writes
-  a million rows from two files of 13 kB, and the output is read back whole to
-  be verified; `merge_layers` holds all its inputs at once.
+- **What an overlay holds between input and output.** The intersections,
+  unions and dissolves materialise their intermediate results in process with
+  no pre-count; only their read-back is covered, by the net above.
+- **What `run_sql` writes while it writes it.** SQL is opaque to static
+  analysis, so its output is priced only once it exists: the COPY streams,
+  then the read-back net above refuses what the server could not afford to
+  read back, inside the audit context that records the refusal in the
+  manifest. Nothing bounds the write itself.
 - **The check itself**, which may use as much memory as it allows: it reads
   what the footer declares, a row group at a time, and a single value of
   100 MB stored once cost it between 500 and 850 MB before it refused.
 - **A zipped dataset**, read through GDAL and counted by nothing: 200 000
   identical features of GeoJSON are 30 MB as written and 115 kB zipped.
-- **`run_sql`**, which streams what it reads and is bounded by what it is
-  asked to write.
 - **Sizes a footer declares.** The row counts are cross-checked; the
   uncompressed sizes are taken as written. A footer that understates them
   cannot make the count wrong, because the bytes are read, but the count then

@@ -187,6 +187,89 @@ def refuse_too_costly_a_read(
         )
 
 
+def refuse_too_costly_a_write(
+    rows: int,
+    value_bytes: float,
+    bytes_on_disk: int,
+    path: str,
+    operation: str,
+    *,
+    number_bytes: float = 0,
+    complete: bool = True,
+) -> None:
+    """Refuse an output the operation could not afford to read back and verify.
+
+    A join writes a row for every pair that matches, and the limit on what a
+    read costs is per input: two layers that each pass with room can produce a
+    result neither pays for. The join counts its matches before writing and
+    prices the result by what a row of it holds, estimated from the inputs;
+    `bytes_on_disk` is the inputs' size, so a large honest result is still
+    entitled by large honest inputs. Called BEFORE anything is written: a
+    refusal leaves no file and no manifest. The read-back itself asks the same
+    question again (see `readers`), because an estimate made of averages can
+    underprice what the rows actually hold. `complete` is False when the count
+    stopped early, already past the allowance: `rows` is then a lower bound.
+    """
+    # A price that is not a finite, non-negative number is not a price: a
+    # negative row count from a driver that would not count priced every row
+    # negatively and turned this check off (security audit, 2026-12). Refuse
+    # it rather than write blind.
+    if not (
+        rows >= 0
+        and math.isfinite(value_bytes)
+        and math.isfinite(number_bytes)
+        and value_bytes >= 0
+        and number_bytes >= 0
+    ):
+        raise ValueError(
+            f"{operation}'s output to {path} cannot be priced: the estimate "
+            f"came out at {rows:,} rows of {value_bytes:,.0f} value bytes and "
+            f"{number_bytes:,.0f} number bytes, which is not a possible size. "
+            "Nothing was written."
+        )
+    allowance = input_memory_allowance(bytes_on_disk)
+    estimate = estimated_read_memory(rows, int(value_bytes), int(number_bytes))
+    if estimate > allowance:
+        raise ValueError(
+            f"{operation} would write {'about' if complete else 'at least'} {rows:,} "
+            f"rows to {path}, and reading "
+            f"that output back to verify it is estimated to take "
+            f"{math.ceil(estimate / 1e6):,} MB, over this server's limit of "
+            f"{math.floor(allowance / 1e6):,} MB for a call on {bytes_on_disk:,} "
+            "bytes of inputs. Nothing was written. Filter the inputs or work on "
+            "a smaller area first, or ask the operator to raise "
+            f"{MAX_INPUT_MEMORY_ENV}: it is a setting of the server, not an "
+            "argument of the tool."
+        )
+
+
+def refuse_too_costly_a_hold(costs: list[tuple[int, int]], operation: str) -> None:
+    """Refuse an operation whose inputs are only affordable one at a time.
+
+    `costs` is one ``(estimated read, bytes on disk)`` pair per input. The
+    limit answers "may this input be read" per input, and an operation that
+    holds all of them at once — a merge — has to answer it for the sum: layers
+    that pass one at a time can exceed the budget together. Called BEFORE any
+    input frame is materialised or anything is written — the sizing pass
+    itself has read Parquet metadata and data pages, and the message says so.
+    """
+    total_estimate = sum(estimate for estimate, _ in costs)
+    total_disk = sum(disk for _, disk in costs)
+    allowance = input_memory_allowance(total_disk)
+    if total_estimate > allowance:
+        raise ValueError(
+            f"{operation} holds all its {len(costs)} inputs at once: their reads "
+            f"are estimated at {math.ceil(total_estimate / 1e6):,} MB together, "
+            f"over this server's limit of {math.floor(allowance / 1e6):,} MB for "
+            f"a call on {total_disk:,} bytes of inputs. Each input passed the "
+            "limit on its own; no input frame was materialised and nothing was "
+            "written. Work on fewer layers "
+            "at a time, or ask the operator to raise "
+            f"{MAX_INPUT_MEMORY_ENV}: it is a setting of the server, not an "
+            "argument of the tool."
+        )
+
+
 def refuse_too_many_points(count: int, operation: str) -> None:
     """Refuse a triangulation over more locations than the operator allows."""
     cap = max_triangulation_points()
