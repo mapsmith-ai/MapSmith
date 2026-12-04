@@ -18,6 +18,54 @@ def _engine_info() -> dict[str, str]:
     return {"name": "sedonadb", "version": getattr(sedonadb, "__version__", "unknown")}
 
 
+def _restore_crs_declaration(output_path: str, crs: str) -> None:
+    """Put the input's CRS declaration back into a SedonaDB GeoParquet output.
+
+    SedonaDB 0.4.1 writes the geo metadata without the `crs` key, which the
+    format reads as the OGC:CRS84 default: a layer declared EPSG:4326 would
+    read back as a different CRS and fail `crs_matches`. A join does not
+    transform coordinates, so the output keeps the left input's declaration.
+    The rewrite streams row batches, and runs only where SedonaDB declared
+    nothing itself — a different declared CRS would be a real defect to
+    surface, not one to overwrite.
+    """
+    if crs == verify.UNKNOWN_CRS or not output_path.lower().endswith(".parquet"):
+        return
+    import json
+    import os
+    import tempfile
+    from pathlib import Path
+
+    import pyarrow.parquet as pq
+    from pyproj import CRS
+
+    reader = pq.ParquetFile(output_path)
+    metadata = dict(reader.schema_arrow.metadata or {})
+    geo = json.loads(metadata.get(b"geo", b"{}"))
+    primary = geo.get("primary_column")
+    column = geo.get("columns", {}).get(primary) if primary else None
+    if column is None or "crs" in column:
+        reader.close()
+        return
+    column["crs"] = CRS.from_user_input(crs).to_json_dict()
+    metadata[b"geo"] = json.dumps(geo).encode()
+    descriptor, temporary = tempfile.mkstemp(
+        dir=Path(output_path).parent, prefix=f".{Path(output_path).name}.", suffix=".tmp"
+    )
+    os.close(descriptor)
+    try:
+        with pq.ParquetWriter(
+            temporary, reader.schema_arrow.with_metadata(metadata)
+        ) as writer:
+            for batch in reader.iter_batches():
+                writer.write_batch(batch)
+        reader.close()
+        Path(temporary).replace(output_path)
+    finally:
+        reader.close()
+        Path(temporary).unlink(missing_ok=True)
+
+
 def spatial_join(
     left_path: str, right_path: str, output_path: str, predicate: str = "intersects"
 ) -> dict[str, Any]:
@@ -87,6 +135,7 @@ def spatial_join(
     with verify.audit_on_failure(record, output_path, []):
         result = sd.sql(f"SELECT l.* FROM l JOIN r ON {fn}(l.geometry, r.geometry)")
         result.to_parquet(output_path)
+        _restore_crs_declaration(output_path, left_crs)
         # only when the result is empty: a non-empty join already proves the inputs
         # were populated, and each count is another distributed job
         inputs_populated = feature_count > 0 or all(

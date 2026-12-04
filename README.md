@@ -46,7 +46,8 @@ hundred-line emitter that never imports MapSmith. Records carry `spec_version`, 
 real MapSmith output against the spec's own validator. The specification is archived and citable
 as [10.5281/zenodo.22205213](https://doi.org/10.5281/zenodo.22205213), a concept DOI that
 resolves to the latest *archived* draft. Records written by 0.8.0 to 0.13.1 declare `1.0.0-draft.10`, and
-0.7.x's declare `1.0.0-draft.8`; if the DOI shows an earlier one, the archive has not caught up, and the
+0.7.x's declare `1.0.0-draft.8`; `main` declares `1.0.0-draft.12` — no normative change, the same
+records validate against both drafts. If the DOI shows an earlier one, the archive has not caught up, and the
 [repository](https://github.com/mapsmith-ai/manifest-spec) holds the text they are written against. The names MapSmith puts
 in a record beyond the ones the specification defines — every extension check name, and every
 extension field in `crs_decisions` with the reason it is not a synonym of a key the specification
@@ -335,7 +336,7 @@ for it:
 
 ```json
 {
-  "spec_version": "1.0.0-draft.10",
+  "spec_version": "1.0.0-draft.12",
   "producer": {"name": "mapsmith", "version": "0.13.1"},
   "operation": "buffer_layer",
   "parameters": {"distance_meters": 300.0},

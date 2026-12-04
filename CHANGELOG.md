@@ -8,6 +8,14 @@ All notable changes to MapSmith are documented here, in the format of
 
 ### Fixed
 
+- **The SedonaDB join dropped the CRS declaration of its output.** Measured
+  with sedonadb 0.4.1, the first local run of that engine's tests: the
+  GeoParquet it writes carries no `crs` key, which the format reads as the
+  OGC:CRS84 default, so a join of layers declared EPSG:4326 read back as a
+  different CRS and failed `crs_matches`. The join now restores the left
+  input's declaration in the output metadata, streaming the rewrite, and only
+  where SedonaDB declared nothing itself — a declaration it did write is never
+  overwritten. Coordinates are untouched: a join does not transform them.
 - **A join's fan-out and a merge's whole read slipped past the input memory
   limit.** The limit answered "may this input be read" per input, so a join of
   a thousand points with a thousand overlapping polygons wrote a million rows
@@ -32,6 +40,15 @@ All notable changes to MapSmith are documented here, in the format of
 
 ### Changed
 
+- **Manifests now declare `spec_version` `1.0.0-draft.12`.** The published
+  specification moved from draft.10 to draft.12 with no normative change to
+  what MapSmith writes: between the two drafts only the label, a rewording on
+  junctions (§3.3) and a clarification of `is_ballpark` (§3.7) changed, and the
+  same records validate against both drafts. The vendored schema, standalone
+  validator and digest example in `tests/data/` are re-vendored from the
+  `v1.0.0-draft.12` tag of manifest-spec, and the drift guard now compares
+  against that tag. Records already written keep declaring the draft they were
+  written against.
 - **The plan tools no longer prescribe `validate_plan` before `execute_plan`.**
   `execute_plan` re-validates internally, and the doubled call was measured at
   +83.8% of the plan's token footprint (13 November 2026); the tool guidance now
