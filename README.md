@@ -227,7 +227,10 @@ This page describes **0.13.1**, which is what that command installs. Its
 [release notes](CHANGELOG.md#0131---2026-11-27) add a limit on what reading one Parquet input may
 cost: a GeoParquet of 80 kB could take 2 GB to open, and a very compressible layer of several
 million rows is now refused until the operator raises `MAPSMITH_MAX_INPUT_MEMORY`. **`main` is
-ahead of 0.13.1** — [what is different](CHANGELOG.md#unreleased): the plan tools no longer
+ahead of 0.13.1** — [what is different](CHANGELOG.md#unreleased): the memory limit now also
+covers what an operation *writes* — joins count their fan-out before writing, merges are
+priced on the sum of their inputs, and the verification read-back passes the same cost
+check — plus DuckDB 2.0 support (`duckdb>=1.5,<3`); the plan tools no longer
 prescribe `validate_plan` before `execute_plan`, and the re-measure of 30 November says a plan
 costs 15.4% more tokens than single calls, so the case for plans stays safety, provenance and
 reproducibility. **New in
