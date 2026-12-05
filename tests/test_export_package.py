@@ -49,3 +49,73 @@ def test_export_copies_a_geotiff_and_writes_a_derivative_manifest(tmp_path):
     assert export_index["layers"][0]["sha256"] == dataset_sha256(copied)
     assert result["export_json"] == str(out / "EXPORT.json")
     assert export_index["layers"][0]["status"] == "no_provenance"
+
+
+gpd = pytest.importorskip("geopandas")
+pyogrio = pytest.importorskip("pyogrio")
+shapely_point = pytest.importorskip("shapely.geometry")
+
+
+def _points(path: Path, long_field: bool = False) -> Path:
+    fields = {"nome": ["a", "b", "c", "d"]}
+    if long_field:
+        fields["population_density_2020"] = [1.0, 2.0, 3.0, 4.0]
+    gpd.GeoDataFrame(
+        fields,
+        geometry=[shapely_point.Point(500000 + i * 100, 5000000) for i in range(4)],
+        crs="EPSG:32633",
+    ).to_parquet(path)
+    return path
+
+
+def test_export_vector_default_gpkg_reuses_convert(tmp_path):
+    from mapsmith import export
+
+    source = _points(tmp_path / "wells.parquet")
+    out = tmp_path / "package"
+    export.export_package([str(source)], str(out))
+
+    produced = out / "data" / "wells.gpkg"
+    frame = pyogrio.read_dataframe(produced)
+    assert len(frame) == 4
+    assert frame.crs.to_epsg() == 32633
+
+
+def test_export_filegdb_roundtrip(tmp_path):
+    from mapsmith import export
+
+    source = _points(tmp_path / "wells.parquet")
+    out = tmp_path / "package"
+    export.export_package([str(source)], str(out), vector_format="filegdb")
+
+    produced = out / "data" / "wells.gdb"
+    frame = pyogrio.read_dataframe(produced)
+    assert len(frame) == 4
+    assert frame.crs.to_epsg() == 32633
+
+
+def test_export_shapefile_declares_truncated_fields(tmp_path):
+    from mapsmith import export
+
+    source = _points(tmp_path / "wells.parquet", long_field=True)
+    out = tmp_path / "package"
+    export.export_package([str(source)], str(out), vector_format="shp")
+
+    assert (out / "data" / "wells.shp").exists()
+    index = json.loads((out / "EXPORT.json").read_text(encoding="utf-8"))
+    losses = index["layers"][0]["losses"]
+    assert "population_density_2020" in losses["field_names_truncated"]
+    frame = pyogrio.read_dataframe(out / "data" / "wells.shp")
+    assert len(frame) == 4
+
+
+def test_export_vector_without_crs_is_refused(tmp_path):
+    from mapsmith import export
+
+    target = tmp_path / "no_crs.parquet"
+    gpd.GeoDataFrame(
+        {"nome": ["a"]}, geometry=[shapely_point.Point(0, 0)]
+    ).to_parquet(target)
+    with pytest.raises(ValueError, match="coordinate system|CRS"):
+        export.export_package([str(target)], str(tmp_path / "package"))
+

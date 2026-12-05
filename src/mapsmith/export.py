@@ -80,6 +80,126 @@ def _derivative_manifest(
     return Path(manifest)
 
 
+def _derivative_manifest(
+    source_path: str,
+    produced_path: Path,
+    notes: dict[str, Any] | None = None,
+    converted: bool = False,
+    expect_count: int | None = None,
+    expect_crs: Any = None,
+) -> Path:
+    """Every converted copy gets its own record, linked to the source.
+
+    The copy is what the recipient opens: its digest is computed on the bytes
+    in the package. A plain copy is verified byte-identical to the source; a
+    converted file is verified on what a conversion must keep — the features
+    and the CRS — with any declared loss in the record's parameters.
+    """
+    from . import __version__
+
+    record = ProvenanceRecord(
+        operation="export_map_package",
+        parameters=notes or {},
+        inputs=[InputRecord.from_path(source_path, crs=verify.probe_crs(source_path), argument="source")],
+        engine={"name": "mapsmith", "version": __version__},
+    )
+
+    if converted:
+        # Expectations come from the frame the caller just wrote: pyogrio's
+        # read_info on a Parquet source would go through GDAL's Parquet
+        # driver, which on some builds wants duckdb.dll and fails with a DLL
+        # error instead of reading anything.
+        expected = expect_count
+        expected_crs = expect_crs if expect_crs is not None else verify.probe_crs(source_path)
+
+        def checks() -> list[verify.Check]:
+            return verify.verify_vector_output(
+                str(produced_path), expect_crs=expected_crs, expect_count=expected, on_empty="ignore"
+            )
+
+    else:
+
+        def checks() -> list[verify.Check]:
+            same = dataset_sha256(source_path) == dataset_sha256(produced_path)
+            return [
+                verify.Check(
+                    "output_matches_source",
+                    same,
+                    "the copy is byte-identical to the source" if same else "the copy differs from the source",
+                    observed=dataset_sha256(produced_path),
+                    expected=dataset_sha256(source_path),
+                )
+            ]
+
+    manifest, _ = verify.audited(
+        record, str(produced_path), operation="export_map_package", checks_fn=checks, repair=False
+    )
+    return Path(manifest)
+
+
+def _truncated_field_names(frame: Any) -> dict[str, str]:
+    """Deterministic 10-character field names for Shapefile, with the mapping."""
+    mapping: dict[str, str] = {}
+    used = set(frame.columns)
+    for name in frame.columns:
+        if name == frame.geometry.name or len(name) <= 10:
+            continue
+        candidate = name[:10]
+        suffix = 0
+        while candidate in used or candidate in mapping.values():
+            suffix += 1
+            candidate = f"{name[:9 - len(str(suffix))]}_{suffix}"
+        mapping[name] = candidate
+        used.add(candidate)
+    return mapping
+
+
+def _convert_vector(path: str, data_dir: Path, vector_format: str) -> tuple[Path, dict[str, Any], Path]:
+    """Convert one vector layer for delivery: (produced file, loss notes, manifest).
+
+    GPKG goes through the same engine as `convert_format` — re-read and
+    verified there. FileGDB and Shapefile are export-only paths: the first is
+    lossless for our layers, the second declares every truncated field name
+    in the package index instead of truncating silently.
+    """
+    from .engines import vector
+
+    if verify.probe_crs(path) == verify.UNKNOWN_CRS:
+        raise ValueError(
+            f"cannot export {path!r}: the layer has no declared coordinate system "
+            "(CRS). MapSmith does not deliver data whose georeferencing is unknown — "
+            "inspect it with describe_dataset and assign the CRS first."
+        )
+    stem = Path(path).stem
+    if vector_format == "gpkg":
+        produced = data_dir / f"{stem}.gpkg"
+        result = vector.convert(path, str(produced))
+        return produced, {}, Path(result["provenance"])
+    if vector_format not in ("filegdb", "shp"):
+        raise ValueError(f"vector_format must be gpkg, filegdb or shp, got {vector_format!r}")
+
+    readers.refuse_costly_input(path)
+    import pyogrio
+
+    frame = readers.read_vector(path)
+    notes: dict[str, Any] = {}
+    if vector_format == "filegdb":
+        produced = data_dir / f"{stem}.gdb"
+        driver = "OpenFileGDB"
+    else:
+        produced = data_dir / f"{stem}.shp"
+        driver = "ESRI Shapefile"
+        mapping = _truncated_field_names(frame)
+        if mapping:
+            notes["field_names_truncated"] = mapping
+            frame = frame.rename(columns=mapping)
+    pyogrio.write_dataframe(frame, produced, driver=driver, layer=stem)
+    manifest = _derivative_manifest(
+        path, produced, notes=notes, converted=True, expect_count=len(frame), expect_crs=frame.crs
+    )
+    return produced, notes, manifest
+
+
 def export_package(
     paths: list[str], output_dir: str, vector_format: str = "gpkg"
 ) -> dict[str, Any]:
@@ -94,16 +214,17 @@ def export_package(
 
     layers = []
     for path in paths:
-        if not path.lower().endswith((".tif", ".tiff")):
-            raise ValueError(
-                f"cannot export {path!r} yet: this increment copies GeoTIFF rasters; "
-                "vector export (GPKG, FileGDB, Shapefile) is the next task"
-            )
-        readers.refuse_costly_input(path)
-        produced = data_dir / Path(path).name
         status, _original = _original_status(path)
-        info = _copy_raster(path, produced)
-        manifest = _derivative_manifest(path, produced)
+        if path.lower().endswith((".tif", ".tiff")):
+            readers.refuse_costly_input(path)
+            produced = data_dir / Path(path).name
+            info = _copy_raster(path, produced)
+            manifest = _derivative_manifest(path, produced)
+            kind, fmt, losses = "raster", "geotiff", {}
+        else:
+            produced, losses, manifest = _convert_vector(path, data_dir, vector_format)
+            info = {"sha256": dataset_sha256(produced)}
+            kind, fmt = "vector", vector_format
         moved = manifests_dir / f"{produced.stem}.export.provenance.json"
         shutil.move(str(manifest), moved)
         layers.append(
@@ -111,9 +232,10 @@ def export_package(
                 "source": Path(path).name,
                 "data_file": f"data/{produced.name}",
                 "manifest": f"manifests/{moved.name}",
-                "kind": "raster",
-                "format": "geotiff",
+                "kind": kind,
+                "format": fmt,
                 "status": status,
+                "losses": losses,
                 **info,
             }
         )
