@@ -489,9 +489,9 @@ was shown this catalog, because a model handed the entry writes a paraphrase of 
 
 | what the caller declares | candidates left | BM25, found@3 | embeddings, found@3 | **right answer in what comes back** |
 |---|---|---|---|---|
-| nothing — words alone | 82 | 47% | 31% | 47% |
-| what data I have | 54 | 51% | 33% | 52% |
-| + what I want back | 33 | 61% | 52% | 67% |
+| nothing — words alone | 83 | 47% | 31% | 47% |
+| what data I have | 55 | 51% | 33% | 52% |
+| + what I want back | 33 | 61% | 51% | 67% |
 | + how many datasets I have | 18 | 66% | 62% | 89% |
 | **+ what geometry it holds** | **16** | **75%** | **72%** | **99%** |
 
@@ -573,12 +573,12 @@ of comparison this page exists to refuse.)
 That is the shape of the trade, and it says when the next facet is due. The figure to watch is
 not found@3 — a ranker will always get worse as the catalogue grows, and it is a hint. It is the
 **average** surviving set at the fullest declaration, the fourth column of that table:
-9 at 51 operations, 14 at 61, 16 at 72, 16 at 74, 16 at 75, 17 at 76, 15 at 77, 15 at 78, 15 at 81, 16 at 82. (The
+9 at 51 operations, 14 at 61, 16 at 72, 16 at 74, 16 at 75, 17 at 76, 15 at 77, 15 at 78, 15 at 81, 16 at 82, 16 at 83. (The
 point at 77 is the first with the geometry declared; without it the set would be 17.) When that crosses the threshold, delivery stops being a
 property and starts being a ranking again, and the lasting answer is another fact the caller
 already knows. A bigger threshold is an answer only as far as the caller still chooses well
 among more, and that is measured below, not assumed. (It said *median* until 2026-08-29, and published the mean:
-the median at 82 is 13. The distribution is skewed — most requests leave a small set and a few
+the median at 83 is 13. The distribution is skewed — most requests leave a small set and a few
 leave a large one — so the two numbers say different things and the mean is the pessimistic
 one, which is the right one to watch.)
 
@@ -716,9 +716,9 @@ catalog grows:
 
 | catalog size | BM25 found@3 | embeddings found@3 |
 |---|---|---|
-| 10 | 75% | 83% |
-| 30 | 63% | 58% |
-| 82 | 45% | 45% |
+| 10 | 72% | 83% |
+| 30 | 62% | 58% |
+| 83 | 45% | 45% |
 
 **This table used to say the opposite, and the reversal is the finding.** Published at 10/30/51
 it read 78/83, 47/65, 40/55 — embeddings ahead at every size — and the sentence under it said
