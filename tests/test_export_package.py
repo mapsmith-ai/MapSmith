@@ -184,3 +184,58 @@ def test_export_includes_normalized_source_and_derivative_manifests(tmp_path):
     assert json.loads(derivative)["x-mapsmith:normalized_paths"] is True
 
 
+def test_export_html_is_self_contained_and_offline(tmp_path):
+    import re
+
+    from mapsmith import export
+
+    source = _points(tmp_path / "wells.parquet")
+    out = tmp_path / "package"
+    result = export.export_package([str(source)], str(out))
+
+    index_html = out / "index.html"
+    assert result["index_html"] == str(index_html)
+    html = index_html.read_text(encoding="utf-8")
+    assert '"layers"' in html and "wells" in html
+    assert not re.search(r'(src|href)\s*=\s*"https?://', html)
+    # the panel's own intake, fed statically: no MCP host in a saved file
+    assert "ui/notifications/tool-result" in html
+
+
+def test_export_html_shows_failed_verification(tmp_path):
+    from mapsmith import export
+
+    source = _raster(tmp_path / "dem.tif")
+    (tmp_path / "dem.tif.provenance.json").write_text(
+        json.dumps(
+            {
+                "spec_version": "1.0.0-draft.12",
+                "operation": "slope",
+                "parameters": {},
+                "inputs": [],
+                "output": {"path": str(source), "sha256": "c" * 64},
+                "engine": {"name": "mapsmith", "version": "0.13.1"},
+                "verification": [
+                    {
+                        "name": "crs_matches",
+                        "passed": False,
+                        "critical": True,
+                        "detail": "expected EPSG:32633, got EPSG:4326",
+                    }
+                ],
+                "started_at": "2026-12-05T08:00:00Z",
+                "finished_at": "2026-12-05T08:00:01Z",
+            }
+        ),
+        encoding="utf-8",
+    )
+    out = tmp_path / "package"
+    export.export_package([str(source)], str(out))
+
+    html = (out / "index.html").read_text(encoding="utf-8")
+    assert "crs_matches" in html
+    assert "expected EPSG:32633, got EPSG:4326" in html
+    assert "failed" in html
+
+
+

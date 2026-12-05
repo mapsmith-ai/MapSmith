@@ -230,6 +230,75 @@ def normalize_manifest(record: dict[str, Any]) -> dict[str, Any]:
     return normalized
 
 
+def _proof_sections(proofs: list[dict[str, Any]]) -> str:
+    """Static HTML: per-layer status, workflow and every recorded check."""
+    import html
+
+    parts = []
+    for proof in proofs:
+        rows = []
+        for check in proof.get("verification", []):
+            outcome = (
+                "passed"
+                if check.get("passed")
+                else ("failed" if check.get("critical", True) else "warning")
+            )
+            rows.append(
+                "<tr><td>{}</td><td><strong>{}</strong></td><td>{}</td></tr>".format(
+                    html.escape(str(check.get("name", ""))),
+                    outcome,
+                    html.escape(str(check.get("detail", ""))),
+                )
+            )
+        steps = "".join(f"<li><code>{html.escape(str(s))}</code></li>" for s in proof.get("workflow", []))
+        if proof.get("workflow_error"):
+            steps = f"<li>workflow not reconstructed: {html.escape(proof['workflow_error'])}</li>"
+        parts.append(
+            "<details open><summary><strong>{}</strong> — {}</summary>".format(
+                html.escape(proof["source"]), html.escape(proof["status"])
+            )
+            + (f"<h4>Workflow</h4><ol>{steps}</ol>" if steps else "")
+            + (
+                "<table><tr><th>check</th><th>outcome</th><th>detail</th></tr>"
+                + "".join(rows)
+                + "</table>"
+                if rows
+                else "<p>No verification recorded for this layer.</p>"
+            )
+            + "</details>"
+        )
+    return (
+        "<section id='proof' style='padding:12px 16px;font:13px/1.45 system-ui'>"
+        "<h2>Provenance and verification</h2>"
+        "<p>Map previews are simplified and capped for display; the full datasets "
+        "are in <code>data/</code>, their records in <code>manifests/</code>, and "
+        "<code>EXPORT.json</code> indexes hashes, formats and declared losses.</p>"
+        + "".join(parts)
+        + "</section>"
+    )
+
+
+def build_index_html(payload: dict[str, Any], proofs: list[dict[str, Any]]) -> str:
+    """The panel's own HTML, fed statically instead of by an MCP host.
+
+    The handshake is neutralized (no host exists in a saved file) and the
+    payload arrives through the panel's own `onToolResult` intake, so the map
+    a recipient opens is the same renderer the analyst saw in chat.
+    """
+    from .ui import MAP_HTML
+
+    embedded = json.dumps(payload).replace("</", "<\\/")
+    bootstrap = (
+        "<script>\n"
+        "try { pending = {}; } catch (e) {}\n"
+        "document.body.style.height = 'auto';\n"
+        "document.getElementById('app').style.height = '65vh';\n"
+        "onToolResult({ structuredContent: " + embedded + " });\n"
+        "</script>"
+    )
+    return MAP_HTML.replace("</body>", _proof_sections(proofs) + "\n" + bootstrap + "\n</body>")
+
+
 def export_package(
     paths: list[str], output_dir: str, vector_format: str = "gpkg"
 ) -> dict[str, Any]:
@@ -285,9 +354,35 @@ def export_package(
     index = {"format_version": 1, "operation": "export_map_package", "layers": layers}
     export_json = out / "EXPORT.json"
     export_json.write_text(json.dumps(index, indent=2) + "\n", encoding="utf-8")
+
+    from . import preview
+
+    proofs = []
+    for path, entry in zip(paths, layers, strict=True):
+        read = entry.get("source_manifest") or entry["manifest"]
+        record = json.loads((out / read).read_text(encoding="utf-8"))
+        proof = {
+            "source": entry["source"],
+            "status": entry["status"],
+            "verification": record.get("verification") or [],
+            "workflow": [],
+        }
+        try:
+            from .lineage import lineage
+
+            walk = lineage(path, scan_root=str(Path(path).parent))
+            proof["workflow"] = [step["operation"] for step in walk.get("steps", [])]
+        except Exception as exc:  # noqa: BLE001 — the package still ships, with the reason shown
+            proof["workflow_error"] = str(exc)
+        proofs.append(proof)
+
+    index_html = out / "index.html"
+    index_html.write_text(
+        build_index_html(preview.map_preview(paths), proofs), encoding="utf-8"
+    )
     return {
         "output_dir": str(out),
-        "index_html": None,
+        "index_html": str(index_html),
         "export_json": str(export_json),
         "layers": layers,
         "warnings": [],
