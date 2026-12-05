@@ -71,7 +71,7 @@ this page had already published — including the one in the bullet list below.
 ## A whole analysis, start to finish
 
 This is the thing MapSmith is for, and it is not a single tool call. One question — six
-parcels, a river, an elevation grid — becomes a plan of five operations chosen out of 82,
+parcels, a river, an elevation grid — becomes a plan of five operations chosen out of 83,
 validated before anything runs, executed step by step, and recorded: the search that
 narrowed the catalogue, the arguments that mattered, the CRS decision behind each metric
 step, and the checks that ran on every result.
@@ -110,11 +110,11 @@ flowchart TB
 
 | what the agent asks for | it declares | candidates | picked | at position |
 |---|---|---|---|---|
-| “everything within one and a half kilometres of the river” | vector, dataset:vector, 1 dataset(s), line | **28** of 82 | `buffer_layer` | 2 |
-| “keep only the parcels that fall inside that strip” | vector, dataset:vector, 2 dataset(s), polygon | **13** of 82 | `clip_layer` | 1 |
-| “how high is the ground under each of these parcels” | raster, dataset:vector, 2 dataset(s), polygon | **2** of 82 | `zonal_statistics` | 2 |
-| “how big is each one on the ground” | vector, dataset:vector, 1 dataset(s), polygon | **25** of 82 | `measure_area` | 1 |
-| “drop the ones where the ground is above 120 metres” | vector, dataset:vector, 1 dataset(s), polygon | **25** of 82 | `select_features` | 1 |
+| “everything within one and a half kilometres of the river” | vector, dataset:vector, 1 dataset(s), line | **28** of 83 | `buffer_layer` | 2 |
+| “keep only the parcels that fall inside that strip” | vector, dataset:vector, 2 dataset(s), polygon | **13** of 83 | `clip_layer` | 1 |
+| “how high is the ground under each of these parcels” | raster, dataset:vector, 2 dataset(s), polygon | **2** of 83 | `zonal_statistics` | 2 |
+| “how big is each one on the ground” | vector, dataset:vector, 1 dataset(s), polygon | **25** of 83 | `measure_area` | 1 |
+| “drop the ones where the ground is above 120 metres” | vector, dataset:vector, 1 dataset(s), polygon | **25** of 83 | `select_features` | 1 |
 
 | step | operation | arguments that mattered | CRS decision, recorded | checks |
 |---|---|---|---|---|
@@ -470,7 +470,7 @@ For the **analysis** rather than the step, `run_operation` with `get_lineage` ta
 
 Those are the tools an agent chooses between. Behind them the **catalog** holds every
 operation MapSmith can perform — 83 today, and 57 of them have no tool of their own — and
-it is built to hold thousands. (One of the 82 is marked `planned` and says so when asked:
+it is built to hold thousands. (One of the 83 is marked `planned` and says so when asked:
 the roadmap is in the catalog on purpose, so an agent can answer "not yet" instead of
 inventing a call.)
 
@@ -829,7 +829,7 @@ The applicability filter above runs first for **both** engines — otherwise the
 only be true of one of them, and there is a test that says so.
 
 **Then it runs, tool or no tool.** Most catalog operations have no dedicated tool:
-57 of 82 are declared without one. Available operations run by name through
+57 of 83 are declared without one. Available operations run by name through
 `run_operation(operation, arguments)`. This is deliberate: capability count has no ceiling, but the *exposed tool list* has one, so the catalog
 is allowed to grow faster than the tool list. Arguments are checked against the catalog before
 anything executes — unknown operation (with a "did you mean", from the same ranking), missing or

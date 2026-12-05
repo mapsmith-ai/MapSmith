@@ -7,11 +7,11 @@ from pathlib import Path
 
 import pytest
 
-np = pytest.importorskip("numpy")
-rasterio = pytest.importorskip("rasterio")
-
 
 def _raster(path: Path) -> Path:
+    np = pytest.importorskip("numpy")
+    pytest.importorskip("rasterio")
+    import rasterio
     from rasterio.transform import from_origin
 
     data = np.fromfunction(lambda r, c: r * 10 + c, (10, 10)).astype("float32")
@@ -41,7 +41,7 @@ def test_export_copies_a_geotiff_and_writes_a_derivative_manifest(tmp_path):
     copied = out / "data" / "dem.tif"
     assert copied.exists() and copied.read_bytes() == source.read_bytes()
 
-    manifest = out / "manifests" / "dem.export.provenance.json"
+    manifest = out / "data" / "dem.tif.provenance.json"
     record = json.loads(manifest.read_text(encoding="utf-8"))
     assert record["operation"] == "export_map_package"
 
@@ -152,6 +152,7 @@ def test_export_normalizes_local_paths(tmp_path):
 
 def test_export_includes_normalized_source_and_derivative_manifests(tmp_path):
     from mapsmith import export
+    from mapsmith.provenance import dataset_sha256
 
     source = _raster(tmp_path / "dem.tif")
     # A source manifest with a local absolute path inside, as any real one has.
@@ -162,7 +163,7 @@ def test_export_includes_normalized_source_and_derivative_manifests(tmp_path):
                 "operation": "slope",
                 "parameters": {},
                 "inputs": [],
-                "output": {"path": str(source), "sha256": "cd"},
+                "output": {"path": str(source), "sha256": dataset_sha256(source)},
                 "engine": {"name": "mapsmith", "version": "0.13.1"},
                 "verification": [{"name": "result_not_empty", "passed": True, "detail": "1"}],
                 "started_at": "2026-12-05T08:00:00Z",
@@ -179,7 +180,7 @@ def test_export_includes_normalized_source_and_derivative_manifests(tmp_path):
     source_copy = out / "manifests" / "dem.source.provenance.json"
     assert source_copy.exists()
     assert str(tmp_path) not in source_copy.read_text(encoding="utf-8")
-    derivative = (out / "manifests" / "dem.export.provenance.json").read_text(encoding="utf-8")
+    derivative = (out / "data" / "dem.tif.provenance.json").read_text(encoding="utf-8")
     assert str(tmp_path) not in derivative
     assert json.loads(derivative)["x-mapsmith:normalized_paths"] is True
 

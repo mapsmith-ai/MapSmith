@@ -15,6 +15,12 @@ background. Field-tested on Claude Desktop.
 
 The panel receives the preview payload produced by mapsmith.preview via the
 ui/notifications/tool-result notification (structuredContent).
+
+Two modes: in chat it talks to the host (JSON-RPC handshake, optional OSM
+basemap behind a CSP probe). A file exported by mapsmith.export sets
+`window.__MAPSMITH_STATIC__` before this script runs: the handshake and the
+probe are skipped, and the payload arrives through the same onToolResult
+intake, so a delivered file never touches the network.
 """
 
 from __future__ import annotations
@@ -123,6 +129,8 @@ function sendSize() {
   });
 }
 (function init() {
+  // Static export (a saved index.html): there is no host to talk to.
+  if (window.__MAPSMITH_STATIC__) return;
   // params shape matches the official ext-apps SDK exactly: appInfo,
   // appCapabilities, protocolVersion — nothing else (hosts validate).
   request("ui/initialize", {
@@ -201,6 +209,8 @@ function tileUrl(z, x, y) {
 }
 var basemap = false, tiles = {};
 (function probeBasemap() {
+  // Static export: no probe, no tiles — a delivered file must not phone home.
+  if (window.__MAPSMITH_STATIC__) return;
   var probe = new Image();
   probe.onload = function () {
     basemap = true;

@@ -833,10 +833,10 @@ OPERATIONS: list[dict[str, Any]] = [
         "applicability": {"inputs": ["vector", "raster"], "requires_projected_crs": False, "dataset_inputs": None},
         "summary": "Deliver results as a self-contained map package: offline HTML map, "
         "GIS data for ArcGIS Pro and QGIS, provenance and verification proofs",
-        "phrasings": "send the map to a client; deliver the result with its proofs; a map "
-        "they can open without installing anything; a package for QGIS or ArcGIS Pro; "
+        "phrasings": "a map package with its data and proofs; "
         "hand over the analysis with its workflow and verification; certified map export; "
-        "self-contained HTML map with the data included",
+        "self-contained HTML map with the data included; a package for QGIS or ArcGIS Pro; "
+        "a map they can open without installing anything",
         "distinguishes": "Packages existing outputs for DELIVERY: map, data and proofs "
         "together. Not convert_format, which converts one dataset with no map and no "
         "package; not the map panel, which shows a preview and exports nothing.",
@@ -876,12 +876,23 @@ OPERATIONS: list[dict[str, Any]] = [
         ],
         "examples": [
             {
-                "goal": "Consegnare la mappa del risultato con dati e certificazione a chi usa QGIS",
+                "goal": "Deliver the result map with its data and certification to someone who uses QGIS",
                 "call": {
                     "tool": "export_map_package",
                     "arguments": {
                         "paths": ["wells_500m.parquet"],
                         "output_dir": "delivery/wells",
+                    },
+                },
+            },
+            {
+                "goal": "Hand over the analysis as a FileGDB package that opens in ArcGIS Pro",
+                "call": {
+                    "tool": "export_map_package",
+                    "arguments": {
+                        "paths": ["wells_500m.parquet"],
+                        "output_dir": "delivery/wells_gdb",
+                        "vector_format": "filegdb",
                     },
                 },
             },
