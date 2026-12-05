@@ -1222,6 +1222,7 @@ def _spec_fixtures(tmp_path):
     starts = tmp_path / "starts.parquet"
     gpd.GeoDataFrame(geometry=[Point(0, 0), Point(200, 0)], crs=crs).to_parquet(starts)
 
+    from mapsmith import export
     from mapsmith.engines import (
         field_calculation,
         linework,
@@ -1231,6 +1232,9 @@ def _spec_fixtures(tmp_path):
     )
 
     fixtures = {
+        "export_map_package": lambda: export.export_package(
+            [str(layer)], out("package")
+        ),
         "calculate_field": lambda: field_calculation.calculate_field(
             str(crowd), out("calculated.parquet"), "double_weight", "weight * 2"
         ),

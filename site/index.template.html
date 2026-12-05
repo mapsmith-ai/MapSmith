@@ -350,7 +350,7 @@ footer nav { margin-left: auto; display: flex; gap: 1.1rem; font-family: var(--m
   </p>
   <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:1.5rem;margin:2rem 0 1.5rem">
     <div class="stat"><b>118</b><span>REQUESTS WE DID NOT WRITE</span></div>
-    <div class="stat"><b>75%</b><span>OUR RANKING, FOUND@3</span></div>
+    <div class="stat"><b>74%</b><span>OUR RANKING, FOUND@3</span></div>
     <div class="stat"><b>69%</b><span>A MODEL <em>CHOOSING</em> FROM THE SET</span></div>
     <div class="stat"><b>75%</b><span>WHERE THE TWO MODEL LABELLERS AGREE WITH EACH OTHER<br><em>labels written 2026-11-04, Sonnet + Haiku, catalogue of 81</em></span></div>
   </div>
@@ -372,7 +372,7 @@ footer nav { margin-left: auto; display: flex; gap: 1.1rem; font-family: var(--m
   </p>
   <p>
     <strong>It narrows first, deterministically, on facts the caller already has.</strong> What data
-    is in hand, and what should come back. Declaring those two takes the candidates from 83 to 33;
+    is in hand, and what should come back. Declaring those two takes the candidates from 83 to 34;
     how many datasets, and whether they are points, lines or polygons, take them further —
     and at thirty survivors or fewer the search stops choosing for you: it returns
     <code>status: "choose"</code> with every candidate, ordered as a hint that says so, each carrying
@@ -384,7 +384,7 @@ footer nav { margin-left: auto; display: flex; gap: 1.1rem; font-family: var(--m
   <p>
     <strong>The family orders instead of filtering, and that is a correction.</strong> It used to be
     a hard filter like the others, and it is not like the others: input kind is a fact about your
-    data, family is a guess about our taxonomy that you cannot see. It removed six candidates out of
+    data, family is a guess about our taxonomy that you cannot see. It removed five candidates out of
     sixteen — and when the guess was wrong it removed <em>the right operation</em>, silently,
     leaving a confident answer built from neighbours. Every request here has 4.4 plausible families.
     That is the failure <a href="https://argleton.org">Argleton</a> measures in other people's
@@ -425,7 +425,7 @@ footer nav { margin-left: auto; display: flex; gap: 1.1rem; font-family: var(--m
     either way. It is the <em>average</em> surviving set at the fullest declaration — 9 at fifty-one
     operations, 14 at sixty-one, 16 at seventy-two, 16 at seventy-four, 16 at seventy-five, 17 at seventy-six, 15 at seventy-seven, 15 at seventy-eight, 15 at eighty-one, 16 at eighty-two, 16 at eighty-three.
     (This page said
-    <em>median</em> until 29 August and published the mean; the median at eighty-three is 13. The
+    <em>median</em> until 29 August and published the mean; the median at eighty-three is 14. The
     distribution is skewed, so the two say different things, and the mean is the pessimistic one.)
     When that crosses thirty, delivery stops being a
     property and becomes a ranking again, and the answer is another fact the caller already
@@ -494,9 +494,9 @@ footer nav { margin-left: auto; display: flex; gap: 1.1rem; font-family: var(--m
       <td>ablation</td>
       <td>Each facet is worth measuring alone, over the 118 independent requests: nothing declared
       → 83 candidates, 31% found@3 with embeddings and 47% with BM25; what data I have → 55,
-      33% and 51%; + what I want back → 33, 51% and 61%; + how many datasets I have → 18, 62% and
-      66%; + what geometry it holds →
-      <strong>16, 75% ranked and 99% answer returned</strong>. Whole-set delivery is 114/118,
+      33% and 51%; + what I want back → 34, 53% and 61%; + how many datasets I have → 19, 61% and
+      65%; + what geometry it holds →
+      <strong>16, 74% ranked and 99% answer returned</strong>. Whole-set delivery is 114/118,
       or 97%; 117/118, or 99%, have the accepted answer in the payload. Both engines, because this row carried one
       unnamed column until a CI run met a rate limit from the model host, fell back to BM25 and
       recomputed the first figure as 28% — the published number had been a measurement of what

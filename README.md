@@ -491,9 +491,9 @@ was shown this catalog, because a model handed the entry writes a paraphrase of 
 |---|---|---|---|---|
 | nothing — words alone | 83 | 47% | 31% | 47% |
 | what data I have | 55 | 51% | 33% | 52% |
-| + what I want back | 33 | 61% | 51% | 67% |
-| + how many datasets I have | 18 | 66% | 62% | 89% |
-| **+ what geometry it holds** | **16** | **75%** | **72%** | **99%** |
+| + what I want back | 34 | 61% | 53% | 67% |
+| + how many datasets I have | 19 | 65% | 61% | 89% |
+| **+ what geometry it holds** | **16** | **74%** | **71%** | **99%** |
 
 **The first two rows moved on 2026-11-26, and an operation moved them.** At 81 operations
 they read 47%, 32%, 47% and 52%, 35%, 53%. `tin_interpolation` is the eighty-second, and it
@@ -578,7 +578,7 @@ point at 77 is the first with the geometry declared; without it the set would be
 property and starts being a ranking again, and the lasting answer is another fact the caller
 already knows. A bigger threshold is an answer only as far as the caller still chooses well
 among more, and that is measured below, not assumed. (It said *median* until 2026-08-29, and published the mean:
-the median at 83 is 13. The distribution is skewed — most requests leave a small set and a few
+the median at 83 is 14. The distribution is skewed — most requests leave a small set and a few
 leave a large one — so the two numbers say different things and the mean is the pessimistic
 one, which is the right one to watch.)
 
@@ -594,7 +594,7 @@ choices are in the repository, so its figures can be recomputed without the mode
 **So it hands over the set instead of picking for you.** At thirty survivors or fewer `list_operations`
 answers with `status: "choose"`: every candidate, ordered as a hint that says it is a hint, each
 carrying the sentence that separates it from its neighbours. Over those 118 requests the surviving
-set has a median of 13 and exceeds 30 for four of them — **114/118, or 97%** receive it whole.
+set has a median of 14 and exceeds 30 for four of them — **114/118, or 97%** receive it whole.
 The table's **117/118, or 99%** includes ranked fallbacks: three of those four still return the
 accepted answer. The payload is about 2,100 tokens, less than one wrong operation costs
 to run and undo.
@@ -629,7 +629,7 @@ Three measurements say this is the right shape, and the third is the one that se
 
 | | |
 |---|---|
-| our ranking puts the answer in the top three | **75%** |
+| our ranking puts the answer in the top three | **74%** |
 | a model handed the same candidates and asked to *choose* gets its first pick right | **69%** |
 | the two labellers who wrote the ground truth agree **with each other** | **75%** |
 
@@ -680,7 +680,7 @@ numbers are reported as *agreement with model-written labels* and never as accur
 **The family is the one facet that orders instead of filtering, and that is a correction.** It
 used to be a hard filter like the others. It is not like the others: input kind and projected-CRS
 are facts about the data in hand and output kind is what the caller wants, but *family* is a guess
-about our taxonomy, which the caller cannot see. Measured, it removed six candidates out of
+about our taxonomy, which the caller cannot see. Measured, it removed five candidates out of
 sixteen — and when the guess was wrong it removed the right operation, with no error, leaving a
 confident answer assembled from neighbours. Every request in the independent set has 4.4 plausible
 families. That is the silent-failure class [Argleton](https://argleton.org) measures in other
@@ -770,7 +770,7 @@ number of features as the input. Those are structural properties of the operatio
 checkable against the code rather than declared by hand, and they separate the pairs a bag of
 words cannot: `spatial_join` from `overlay_layers`, `flow_accumulation` from `extract_streams`.
 That work is not done, and until it is, the honest claim is the measured one: the guarantee above
-holds at eighty-two operations, not at eight hundred.
+holds at eighty-three operations, not at eight hundred.
 
 **How an entry has to be written is a published specification**, not a convention:
 [`docs/catalog-entry-spec.md`](docs/catalog-entry-spec.md), with a normative

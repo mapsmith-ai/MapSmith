@@ -157,7 +157,6 @@ def _write_vector_with_driver(frame: Any, produced: Path, driver: str, layer: st
 
     pyogrio.write_dataframe(frame, produced, driver=driver, layer=layer)
 
-
 def _truncated_field_names(frame: Any) -> dict[str, str]:
     """Deterministic 10-character field names for Shapefile, with the mapping."""
     mapping: dict[str, str] = {}
@@ -184,9 +183,7 @@ def _measure_conversion_losses(frame: Any, produced: Path, mapping: dict[str, st
     refused, not declared — a delivery that changes a measurement is not a
     delivery, whatever the index says.
     """
-    import pyogrio
-
-    reread = pyogrio.read_dataframe(produced)
+    reread = readers.read_vector(str(produced))
     coercions: dict[str, str] = {}
     for column in frame.columns:
         if column == frame.geometry.name:

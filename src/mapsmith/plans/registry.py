@@ -115,6 +115,12 @@ def _convert() -> Callable[..., dict[str, Any]]:
     return vector.convert
 
 
+def _export_package() -> Callable[..., dict[str, Any]]:
+    from .. import export
+
+    return export.export_package
+
+
 def _select_features() -> Callable[..., dict[str, Any]]:
     from ..engines import vector
 
@@ -647,6 +653,10 @@ BINDINGS: dict[str, Binding] = {
     ),
     "convert_format": Binding(
         _convert, ("input_path",), "output_path", None, ("same_as", "input_path"), "vector"
+    ),
+    "export_map_package": Binding(
+        _export_package, (), "output_dir", "raster", ("unknown", ""), "vector",
+        list_input_args=("paths",),
     ),
     "select_features": Binding(
         _select_features, ("input_path",), "output_path", None, ("same_as", "input_path"), "vector"
