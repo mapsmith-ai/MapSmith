@@ -213,12 +213,17 @@ def _preflight(paths: list[str], output_dir: str, vector_format: str) -> None:
     if not paths:
         raise ValueError("pass at least one dataset path to export")
     out = Path(output_dir)
-    if out.exists() and any(out.iterdir()):
-        raise ValueError(
-            f"the output directory {output_dir!r} must be new or empty: an export "
-            "never writes over an existing package, and this also closes the "
-            "symlinked-subdirectory route into someone else's directories"
-        )
+    # Re-exporting into an existing package is legitimate (the previous one is
+    # this tool's own output), but a linked directory is not: the writes would
+    # land wherever the link points. Checked before anything is written.
+    from .provenance import _is_link
+
+    for candidate in (out, out / "data", out / "manifests"):
+        if _is_link(candidate):
+            raise ValueError(
+                f"{candidate} is a symlink or a junction: an export writes only "
+                "into real directories, never through a link to somewhere else."
+            )
     resolved_out = out.resolve()
     seen: dict[str, str] = {}
     for path in paths:
@@ -351,8 +356,8 @@ def export_package(
     out = Path(output_dir)
     data_dir = out / "data"
     manifests_dir = out / "manifests"
-    data_dir.mkdir(parents=True)
-    manifests_dir.mkdir(parents=True)
+    data_dir.mkdir(parents=True, exist_ok=True)
+    manifests_dir.mkdir(parents=True, exist_ok=True)
 
     layers = []
     extras_warnings: list[str] = []

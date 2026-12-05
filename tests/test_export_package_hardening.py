@@ -108,14 +108,19 @@ def test_an_input_inside_the_package_cannot_be_overwritten(tmp_path):
         export.export_package([str(source)], str(pkg))
 
 
-def test_a_non_empty_output_directory_is_refused(tmp_path):
+def test_a_symlinked_data_subdirectory_is_refused(tmp_path):
     from mapsmith import export
 
     source = _points(tmp_path / "wells.parquet")
+    outside = tmp_path / "outside"
+    outside.mkdir()
     out = tmp_path / "pkg"
     out.mkdir()
-    (out / "data").mkdir()
-    with pytest.raises(ValueError, match="empty|does not exist|new"):
+    try:
+        (out / "data").symlink_to(outside, target_is_directory=True)
+    except OSError as exc:
+        pytest.skip(f"cannot create a symlink on this machine: {exc}")
+    with pytest.raises(ValueError, match="symlink|junction|link"):
         export.export_package([str(source)], str(out))
 
 
