@@ -119,3 +119,68 @@ def test_export_vector_without_crs_is_refused(tmp_path):
     with pytest.raises(ValueError, match="coordinate system|CRS"):
         export.export_package([str(target)], str(tmp_path / "package"))
 
+
+def test_export_normalizes_local_paths(tmp_path):
+    import sys
+
+    from mapsmith.export import normalize_manifest
+
+    record = {
+        "spec_version": "1.0.0-draft.12",
+        "operation": "buffer_layer",
+        "parameters": {},
+        "inputs": [{"path": "C:\\Users\\qualcuno\\input.gpkg", "sha256": "a" * 64}],
+        "output": {"path": "D:\\Dati\\out.parquet", "sha256": "c" * 64},
+        "engine": {"name": "mapsmith", "version": "0.13.1"},
+        "verification": [{"name": "result_not_empty", "passed": True, "detail": "1"}],
+        "started_at": "2026-12-05T08:00:00Z",
+        "finished_at": "2026-12-05T08:00:01Z",
+    }
+    normalized = normalize_manifest(record)
+    text = json.dumps(normalized)
+    assert "C:\\" not in text and "qualcuno" not in text and "D:\\Dati" not in text
+    assert normalized["x-mapsmith:normalized_paths"] is True
+    assert normalized["inputs"][0]["path"] == "input.gpkg"
+    assert normalized["output"]["path"] == "out.parquet"
+    assert record["inputs"][0]["path"].startswith("C:")  # the original is untouched
+
+    sys.path.insert(0, str(Path(__file__).parent / "data"))
+    from manifest_spec_validator import problems
+
+    assert problems(normalized) == []
+
+
+def test_export_includes_normalized_source_and_derivative_manifests(tmp_path):
+    from mapsmith import export
+
+    source = _raster(tmp_path / "dem.tif")
+    # A source manifest with a local absolute path inside, as any real one has.
+    (tmp_path / "dem.tif.provenance.json").write_text(
+        json.dumps(
+            {
+                "spec_version": "1.0.0-draft.12",
+                "operation": "slope",
+                "parameters": {},
+                "inputs": [],
+                "output": {"path": str(source), "sha256": "cd"},
+                "engine": {"name": "mapsmith", "version": "0.13.1"},
+                "verification": [{"name": "result_not_empty", "passed": True, "detail": "1"}],
+                "started_at": "2026-12-05T08:00:00Z",
+                "finished_at": "2026-12-05T08:00:01Z",
+            }
+        ),
+        encoding="utf-8",
+    )
+    out = tmp_path / "package"
+    result = export.export_package([str(source)], str(out))
+
+    layer = result["layers"][0]
+    assert layer["status"] == "verified"
+    source_copy = out / "manifests" / "dem.source.provenance.json"
+    assert source_copy.exists()
+    assert str(tmp_path) not in source_copy.read_text(encoding="utf-8")
+    derivative = (out / "manifests" / "dem.export.provenance.json").read_text(encoding="utf-8")
+    assert str(tmp_path) not in derivative
+    assert json.loads(derivative)["x-mapsmith:normalized_paths"] is True
+
+

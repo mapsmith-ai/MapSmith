@@ -200,6 +200,36 @@ def _convert_vector(path: str, data_dir: Path, vector_format: str) -> tuple[Path
     return produced, notes, manifest
 
 
+def normalize_manifest(record: dict[str, Any]) -> dict[str, Any]:
+    """A manifest fit for delivery: no local absolute paths.
+
+    The evidence stays (operations, parameters, digests, checks); the paths
+    become basenames, because a package must not carry the producing machine's
+    layout — and a path with a user name in it is a small personal-data leak.
+    The normalization is declared in the record itself. The original manifest
+    on disk is never modified.
+    """
+    import copy
+
+    normalized = copy.deepcopy(record)
+
+    def basename(value: Any) -> Any:
+        if not isinstance(value, str) or not value:
+            return value
+        if "/" not in value and "\\" not in value:
+            return value
+        return value.replace("\\", "/").rsplit("/", 1)[-1]
+
+    for entry in normalized.get("inputs", []):
+        if isinstance(entry, dict) and "path" in entry:
+            entry["path"] = basename(entry["path"])
+    output = normalized.get("output")
+    if isinstance(output, dict) and "path" in output:
+        output["path"] = basename(output["path"])
+    normalized["x-mapsmith:normalized_paths"] = True
+    return normalized
+
+
 def export_package(
     paths: list[str], output_dir: str, vector_format: str = "gpkg"
 ) -> dict[str, Any]:
@@ -214,7 +244,7 @@ def export_package(
 
     layers = []
     for path in paths:
-        status, _original = _original_status(path)
+        status, original = _original_status(path)
         if path.lower().endswith((".tif", ".tiff")):
             readers.refuse_costly_input(path)
             produced = data_dir / Path(path).name
@@ -227,18 +257,30 @@ def export_package(
             kind, fmt = "vector", vector_format
         moved = manifests_dir / f"{produced.stem}.export.provenance.json"
         shutil.move(str(manifest), moved)
-        layers.append(
-            {
-                "source": Path(path).name,
-                "data_file": f"data/{produced.name}",
-                "manifest": f"manifests/{moved.name}",
-                "kind": kind,
-                "format": fmt,
-                "status": status,
-                "losses": losses,
-                **info,
-            }
+        moved.write_text(
+            json.dumps(normalize_manifest(json.loads(moved.read_text(encoding="utf-8"))), indent=2)
+            + "\n",
+            encoding="utf-8",
         )
+        entry = {
+            "source": Path(path).name,
+            "data_file": f"data/{produced.name}",
+            "manifest": f"manifests/{moved.name}",
+            "kind": kind,
+            "format": fmt,
+            "status": status,
+            "losses": losses,
+            **info,
+        }
+        if original is not None:
+            source_copy = manifests_dir / f"{produced.stem}.source.provenance.json"
+            source_copy.write_text(
+                json.dumps(normalize_manifest(json.loads(original.read_text(encoding="utf-8"))), indent=2)
+                + "\n",
+                encoding="utf-8",
+            )
+            entry["source_manifest"] = f"manifests/{source_copy.name}"
+        layers.append(entry)
 
     index = {"format_version": 1, "operation": "export_map_package", "layers": layers}
     export_json = out / "EXPORT.json"
