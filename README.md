@@ -82,7 +82,7 @@ plan, reads the manifests, and writes what follows; `tests/test_worked_example.p
 page and that script disagree. The position column is BM25's rather than the default engine's,
 because a published figure should not depend on whether a model download succeeded on the machine
 that built the page — the narrowing, which is the point, is identical on both. Two things worth watching: the middle column, where the catalogue
-goes from 82 operations to a handful the caller can read; and the CRS column, where every
+goes from 83 operations to a handful the caller can read; and the CRS column, where every
 metric operation says which coordinate system it moved the data into and why.
 
 <!-- worked-example:start -->
@@ -93,15 +93,15 @@ flowchart TB
   ASK --> PLAN{{"plan validated<br/>before anything runs"}}
   PLAN -. "rejected: FORWARD_REFERENCE" .-> BAD["'mask_path' references '$buffer' which runs later — move step 'buffer' before 'near'"]
   BAD:::bad
-  BUFFER["<b>buffer_layer</b><br/>82 operations &rarr; 28 candidates &rarr; chosen<br/>CRS EPSG:32610<br/>9/9 checks"]
+  BUFFER["<b>buffer_layer</b><br/>83 operations &rarr; 28 candidates &rarr; chosen<br/>CRS EPSG:32610<br/>9/9 checks"]
   PLAN --> BUFFER
-  NEAR["<b>clip_layer</b><br/>82 operations &rarr; 13 candidates &rarr; chosen<br/>CRS EPSG:4326<br/>12/12 checks"]
+  NEAR["<b>clip_layer</b><br/>83 operations &rarr; 13 candidates &rarr; chosen<br/>CRS EPSG:4326<br/>12/12 checks"]
   BUFFER --> NEAR
-  HEIGHT["<b>zonal_statistics</b><br/>82 operations &rarr; 2 candidates &rarr; chosen<br/>CRS EPSG:4326<br/>7/7 checks"]
+  HEIGHT["<b>zonal_statistics</b><br/>83 operations &rarr; 2 candidates &rarr; chosen<br/>CRS EPSG:4326<br/>7/7 checks"]
   NEAR --> HEIGHT
-  AREA["<b>measure_area</b><br/>82 operations &rarr; 25 candidates &rarr; chosen<br/>CRS WGS 84 &#40;ellipsoidal&#41;<br/>10/10 checks"]
+  AREA["<b>measure_area</b><br/>83 operations &rarr; 25 candidates &rarr; chosen<br/>CRS WGS 84 &#40;ellipsoidal&#41;<br/>10/10 checks"]
   HEIGHT --> AREA
-  FILTER["<b>select_features</b><br/>82 operations &rarr; 25 candidates &rarr; chosen<br/>CRS EPSG:4326<br/>10/10 checks"]
+  FILTER["<b>select_features</b><br/>83 operations &rarr; 25 candidates &rarr; chosen<br/>CRS EPSG:4326<br/>10/10 checks"]
   AREA --> FILTER
   OUT[["3 parcels, each with elevation and ground area"]]
   FILTER --> OUT
@@ -255,7 +255,7 @@ calculation, executable typed-DAG input contracts and corrected multi-step metho
 benchmarks. **New in 0.11.0**
 ([release notes](CHANGELOG.md#0110---2026-10-29)): the validated project brief, bounded agent
 repair, vector/raster conversion and QGIS `native:buffer`, taking
-the catalogue to 80 operations behind 29 tools. **If you run 0.10.0 or earlier under
+the catalogue to 80 operations behind its goal-level tools. **If you run 0.10.0 or earlier under
 `MAPSMITH_WORKSPACE`, update**: a coordinate reference system -- a tool argument, or the one a
 file declares -- could make PROJ read a file outside the workspace or open a network share, and
 in `run_sql` DuckDB's own PROJ could do the same; 0.10.0 closed that for tool arguments and for
@@ -418,7 +418,7 @@ For the **analysis** rather than the step, `run_operation` with `get_lineage` ta
   without the LLM is in there. No AI slop.
 - **The engines compute, the model orchestrates.** Geometry and numbers only ever come
   from deterministic tool executions — never from model output.
-- **82 operations, reached through 29 goal-level tools.** The catalogue is the breadth and
+- **83 operations, reached through 30 goal-level tools.** The catalogue is the breadth and
   the tool list is the choice; it is searchable rather than dumped, because tool-selection
   accuracy degrades once
   a few dozen tools are exposed at once, and fastest when two of them apply to the same
@@ -447,6 +447,7 @@ For the **analysis** rather than the step, `run_operation` with `get_lineage` ta
 | `simplify_layer` | Douglas-Peucker with the drift measured: area/length before and after recorded in the manifest |
 | `centroid_layer` | Geometric centroids computed in a metric CRS, never on degrees (decision recorded) |
 | `convert_format` | Convert between GeoParquet/GeoPackage/GeoJSON by output extension, re-read and verified (count and CRS). Two conversions are refused with the reason rather than performed: shapefile output, which truncates field names to 10 characters silently, and GeoJSON for a non-WGS84 layer |
+| `export_map_package` | Deliver results as a self-contained package: offline HTML map with workflow and verification per layer, data in GPKG/FileGDB/Shapefile/GeoTIFF for ArcGIS Pro and QGIS, normalized manifests, EXPORT.json with hashes and declared losses |
 | `reproject_layer` | Reproject to any CRS (EPSG code or WKT) |
 | `spatial_join` | Join by spatial predicate, auto-routed to the fastest engine (SedonaDB > DuckDB > GeoPandas) |
 | `run_sql` | Spatial SQL (DuckDB dialect) over GeoParquet and GDAL formats |
@@ -468,7 +469,7 @@ For the **analysis** rather than the step, `run_operation` with `get_lineage` ta
 ### Finding the right operation
 
 Those are the tools an agent chooses between. Behind them the **catalog** holds every
-operation MapSmith can perform — 82 today, and 57 of them have no tool of their own — and
+operation MapSmith can perform — 83 today, and 57 of them have no tool of their own — and
 it is built to hold thousands. (One of the 82 is marked `planned` and says so when asked:
 the roadmap is in the catalog on purpose, so an agent can answer "not yet" instead of
 inventing a call.)
@@ -1356,7 +1357,7 @@ detects it, converts the input first, and discloses the workaround in the manife
   workspace — which is what the container runs with by default. DuckDB's own HTTP and S3
   filesystems stay off in every mode, so `read_parquet('s3://…')` does not work even with
   the opt-in: fetch the data down first, or run unconfined with remote reads on.
-- **You want the full breadth of a desktop GIS.** 82 operations, and a catalogue that tells
+- **You want the full breadth of a desktop GIS.** 83 operations, and a catalogue that tells
   the agent what does *not* exist yet rather than letting it improvise. The ~900 QGIS
   Processing algorithms are on the roadmap, not in the box.
 - **You expect plan validation to make a weak model strong.** Our own A/B says advisory

@@ -214,6 +214,15 @@ CONTAINER_EXTENSIONS: dict[str, dict[str, str]] = {
             "indistinguishable from one entry written twice."
         ),
     },
+    "record root": {
+        "x-mapsmith:normalized_paths": (
+            "Marks a manifest copy delivered in an export package: local "
+            "absolute paths are reduced to basenames so the recipient never "
+            "sees the producing machine's layout. Not a different meaning of "
+            "any spec key — the digests, parameters and checks are verbatim; "
+            "only the location strings are normalized, and the key says so."
+        ),
+    },
     "verification[]": {
         "x-mapsmith:rasterized_cells_present": (
             "Not `result_not_empty`, which counts output rows: rasterization can "

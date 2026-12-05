@@ -23,7 +23,7 @@ whether this system verified anything at all.
 | `x-mapsmith:operation_completed` | The engine finished. Recorded as a failed check when it did not, so a crash leaves a conforming manifest saying what went wrong instead of a dataset with no record beside it. |
 | `x-mapsmith:verification_present` | Nothing looked at the output. It exists because the specification requires a record for every dataset written and requires at least one check in it; the absence of verification is itself recorded as a failed check rather than papered over. No shipped operation emits it, and a test fails if one starts to. |
 
-## Extension check names (68)
+## Extension check names (69)
 
 Each is a proposition about the dataset that was written. A failed one is
 recorded, never suppressed — the audit trail has to survive the error it
@@ -75,6 +75,7 @@ documents.
 | `x-mapsmith:nothing_exceeds_the_budget` | `network` |
 | `x-mapsmith:one_geometry_type_in_the_layer` | `vector` |
 | `x-mapsmith:origin_is_close_to_the_network` | `network` |
+| `x-mapsmith:output_matches_source` | `export` |
 | `x-mapsmith:planar_area_matches_ground` | `vector` |
 | `x-mapsmith:point_lies_on_its_feature` | `vector` |
 | `x-mapsmith:polygon_values_are_finite` | `conversion` |
@@ -180,7 +181,7 @@ changed sides; the rule did not.
 | `x-mapsmith:outside_area_of_use` | Not `is_ballpark`, which says whether a shift was applied: this says how many of the data's vertices lie outside the area of use of every operation published for the pair, installed or not. The two part company -- outside every area PROJ falls back to the ballpark for some pairs and extends a published operation for others -- and either way the stated accuracy was never established for those coordinates. Not evidence that the declared CRS is wrong: a datum counted from another meridian can have its operations published for its Greenwich twin only, and where MapSmith takes that route the twin's operations count as published for the pair. Counted exactly, vertex by vertex. |
 | `x-mapsmith:shift_from_crs_definition` | Not `is_ballpark`, which is false here, and not `accuracy_m`, which is null here: this says why the two go together. The datum shift applied is the relation to WGS 84 that the CRS's own definition declares (`+towgs84`, `+nadgrids`, WKT `TOWGS84[]`), applied as declared -- a Helmert PROJ builds from the parameters, or a grid, or a declared zero -- for which no registry states an accuracy. Written only when one of the two CRSs carries such a declaration: a registry operation with no stated accuracy gets the same null and not this key. PROJ reports -1 for both, the value it also reports for the ballpark, and until 2026-10-23 the record called the CRS's own shift one -- over coordinates that had moved 79 m. |
 
-## Extension fields in the other containers (8)
+## Extension fields in the other containers (9)
 
 The three sections above cover `verification[]`, `crs_decisions` and the
 `transformation` inside it. They are not every object a manifest has, and
@@ -193,6 +194,7 @@ here so that adding a fifth is a change to this table rather than a silence.
 |---|---|---|
 | `engine` | `x-mapsmith:geometry_library` | Not `engine.version`, which names the thing that ran: three engines in this package are thin layers over Shapely, and the version that decides the geometry is Shapely's, not theirs. Recording only the wrapper would name a component that cannot explain a change in the answer. |
 | `engine` | `x-mapsmith:qgis_code_revision` | The QGIS source revision returned by qgis_process. Not engine.version, which is the release label and does not distinguish two builds of it. |
+| `record root` | `x-mapsmith:normalized_paths` | Marks a manifest copy delivered in an export package: local absolute paths are reduced to basenames so the recipient never sees the producing machine's layout. Not a different meaning of any spec key — the digests, parameters and checks are verbatim; only the location strings are normalized, and the key says so. |
 | `repairs[]` | `x-mapsmith:round` | Which pass of the repair loop produced this entry. Not `action`, which says what was done: the same action can be applied twice, and without the round two entries reporting the same fix are indistinguishable from one entry written twice. |
 | `verification[]` | `x-mapsmith:calculated_field_position` | Not `feature_count_exact` or `geometry_types`: this checks the output schema and the calculated field's position, including replacement without moving the source column to the end. |
 | `verification[]` | `x-mapsmith:finite_calculated_values` | Not `geometry_valid`, which checks spatial shapes: this rejects NaN and infinity in the calculated numeric field, values an otherwise ordinary row count and CRS cannot detect. |

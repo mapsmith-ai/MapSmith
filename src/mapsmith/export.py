@@ -66,7 +66,7 @@ def _derivative_manifest(
         same = dataset_sha256(source_path) == dataset_sha256(produced_path)
         return [
             verify.Check(
-                "output_matches_source",
+                "x-mapsmith:output_matches_source",
                 same,
                 "the copy is byte-identical to the source" if same else "the copy differs from the source",
                 observed=dataset_sha256(produced_path),
@@ -123,7 +123,7 @@ def _derivative_manifest(
             same = dataset_sha256(source_path) == dataset_sha256(produced_path)
             return [
                 verify.Check(
-                    "output_matches_source",
+                    "x-mapsmith:output_matches_source",
                     same,
                     "the copy is byte-identical to the source" if same else "the copy differs from the source",
                     observed=dataset_sha256(produced_path),
@@ -174,7 +174,18 @@ def _convert_vector(path: str, data_dir: Path, vector_format: str) -> tuple[Path
     if vector_format == "gpkg":
         produced = data_dir / f"{stem}.gpkg"
         result = vector.convert(path, str(produced))
-        return produced, {}, Path(result["provenance"])
+        # convert's own manifest stays beside the data file; the package's
+        # derivative record names THIS operation, or the conformance sweep
+        # would read a convert_format record for an export_map_package call.
+        manifest = _derivative_manifest(
+            path,
+            produced,
+            notes={"target_format": "gpkg"},
+            converted=True,
+            expect_count=result["feature_count"],
+            expect_crs=verify.probe_crs(str(produced)),
+        )
+        return produced, {}, manifest
     if vector_format not in ("filegdb", "shp"):
         raise ValueError(f"vector_format must be gpkg, filegdb or shp, got {vector_format!r}")
 
@@ -384,6 +395,8 @@ def export_package(
         "output_dir": str(out),
         "index_html": str(index_html),
         "export_json": str(export_json),
+        "output": str(out / layers[0]["data_file"]),
+        "provenance": str(out / layers[0]["manifest"]),
         "layers": layers,
         "warnings": [],
     }

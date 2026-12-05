@@ -238,4 +238,23 @@ def test_export_html_shows_failed_verification(tmp_path):
     assert "failed" in html
 
 
+def test_export_derivative_manifests_conform_to_the_spec(tmp_path):
+    import sys
+
+    from mapsmith import export
+
+    source = _points(tmp_path / "wells.parquet")
+    out = tmp_path / "package"
+    result = export.export_package([str(source)], str(out))
+
+    sys.path.insert(0, str(Path(__file__).parent / "data"))
+    from manifest_spec_validator import problems
+
+    for layer in result["layers"]:
+        record = json.loads((out / layer["manifest"]).read_text(encoding="utf-8"))
+        assert problems(record) == []
+        assert record["operation"] == "export_map_package"
+
+
+
 

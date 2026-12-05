@@ -6,6 +6,22 @@ All notable changes to MapSmith are documented here, in the format of
 
 ## [Unreleased]
 
+### Added
+
+- **`export_map_package`: results leave the chat as a defensible map
+  artifact.** One more tool, 29 → 30; the catalogue is at 83 operations (82
+  available, 1 planned). The package holds an offline `index.html` — the same
+  map renderer the analyst saw in chat, with the workflow and each layer's
+  verification outcome — the datasets in formats ArcGIS Pro and QGIS open
+  (GPKG by default, FileGDB or Shapefile on request, GeoTIFF rasters copied
+  byte-identically), the provenance manifests normalized to basenames so no
+  local machine layout leaks, and `EXPORT.json` indexing hashes, formats,
+  declared losses (Shapefile field names renamed deterministically and listed)
+  and each layer's status: verified, failed, or no_provenance. Every exported
+  copy carries its own derivative manifest linked to the source; the source
+  datasets are never modified. A layer without a manifest is exported and
+  marked, never presented as verified.
+
 ### Fixed
 
 - **The SedonaDB join dropped the CRS declaration of its output.** Measured

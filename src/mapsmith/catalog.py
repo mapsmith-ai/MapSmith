@@ -824,6 +824,70 @@ OPERATIONS: list[dict[str, Any]] = [
         ],
     },
     {
+        "name": "export_map_package",
+        "status": "available",
+        "tool": "export_map_package",
+        "workload": "small_vector",
+        "category": "vector",
+        "produces": "description",
+        "applicability": {"inputs": ["vector", "raster"], "requires_projected_crs": False, "dataset_inputs": None},
+        "summary": "Deliver results as a self-contained map package: offline HTML map, "
+        "GIS data for ArcGIS Pro and QGIS, provenance and verification proofs",
+        "phrasings": "send the map to a client; deliver the result with its proofs; a map "
+        "they can open without installing anything; a package for QGIS or ArcGIS Pro; "
+        "hand over the analysis with its workflow and verification; certified map export; "
+        "self-contained HTML map with the data included",
+        "distinguishes": "Packages existing outputs for DELIVERY: map, data and proofs "
+        "together. Not convert_format, which converts one dataset with no map and no "
+        "package; not the map panel, which shows a preview and exports nothing.",
+        "description": (
+            "Package one or more analysis outputs as a defensible map artifact. The "
+            "package holds index.html — an offline interactive map with the workflow and "
+            "the verification outcome of each layer — the datasets in formats ArcGIS Pro "
+            "and QGIS open (GPKG by default, FileGDB or Shapefile on request, GeoTIFF for "
+            "rasters), the provenance manifests normalized to basenames so no local path "
+            "leaks, and EXPORT.json with hashes, formats, declared losses and the status "
+            "of each layer (verified / failed / no_provenance). Shapefile field names "
+            "longer than 10 characters are renamed deterministically and every renaming "
+            "is listed in EXPORT.json. Refused rather than answered: a raster that is not "
+            "GeoTIFF, a vector layer without a CRS, a path outside the workspace. The "
+            "source datasets are never modified; each exported copy gets its own "
+            "derivative manifest linked to the source."
+        ),
+        "parameters": [
+            {
+                "name": "paths",
+                "type": "list[str]",
+                "required": True,
+                "description": "The analysis outputs to package (vector layers and GeoTIFF rasters)",
+            },
+            {
+                "name": "output_dir",
+                "type": "str",
+                "required": True,
+                "description": "Directory the package is written into",
+            },
+            {
+                "name": "vector_format",
+                "type": "str",
+                "required": False,
+                "description": "gpkg (default), filegdb or shp",
+            },
+        ],
+        "examples": [
+            {
+                "goal": "Consegnare la mappa del risultato con dati e certificazione a chi usa QGIS",
+                "call": {
+                    "tool": "export_map_package",
+                    "arguments": {
+                        "paths": ["wells_500m.parquet"],
+                        "output_dir": "delivery/wells",
+                    },
+                },
+            },
+        ],
+    },
+    {
         "name": "calculate_field",
         "status": "available",
         "tool": None,

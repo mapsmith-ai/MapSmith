@@ -441,6 +441,40 @@ def convert_format(input_path: str, output_path: str) -> dict[str, Any]:
 
 
 @mcp.tool(annotations=_WRITER)
+def export_map_package(
+    paths: list[str], output_dir: str, vector_format: str = "gpkg"
+) -> dict[str, Any]:
+    """Package analysis outputs as a defensible map artifact to deliver to third parties.
+
+    Writes into output_dir: index.html (an offline interactive map with the
+    workflow and the verification outcome of every layer), data/ with the
+    datasets in formats ArcGIS Pro and QGIS open — GPKG by default, or
+    vector_format="filegdb"/"shp", with every loss (e.g. truncated Shapefile
+    field names) declared in EXPORT.json; rasters are copied as GeoTIFF — and
+    manifests/ with the provenance records, normalized to basenames so no
+    local machine layout leaks. EXPORT.json indexes hashes, formats and the
+    per-layer status: verified / failed / no_provenance. A layer whose source
+    has no manifest is exported and marked, never presented as verified.
+    Map previews are simplified for display; the full data is in data/.
+    Refused with the reason: rasters other than GeoTIFF, vectors without a
+    CRS, paths outside the workspace. The source datasets are not modified.
+    """
+    _guard(output_path=output_dir)
+    for path in paths:
+        _guard(input_path=path)
+    from . import export
+
+    return _run(
+        "export_map_package",
+        {"paths": paths, "output_dir": output_dir, "vector_format": vector_format},
+        export.export_package,
+        paths,
+        output_dir,
+        vector_format,
+    )
+
+
+@mcp.tool(annotations=_WRITER)
 def reproject_layer(input_path: str, target_crs: str, output_path: str) -> dict[str, Any]:
     """Reproject a layer to a target CRS, e.g. 'EPSG:32632' or a WKT string.
 
