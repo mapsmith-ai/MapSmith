@@ -20,7 +20,7 @@ def _points(path: Path, crs: str = "EPSG:32633") -> Path:
 
     path.parent.mkdir(parents=True, exist_ok=True)
     gpd.GeoDataFrame(
-        {"nome": ["a", "b"]},
+        {"name": ["a", "b"]},
         geometry=[Point(500000, 5000000), Point(500100, 5000100)],
         crs=crs,
     ).to_parquet(path)
@@ -263,7 +263,7 @@ def test_an_unpreviewable_layer_does_not_lose_the_package(tmp_path):
     from mapsmith import export
 
     target = tmp_path / "empty.parquet"
-    gpd.GeoDataFrame({"nome": []}, geometry=[], crs="EPSG:32633").to_parquet(target)
+    gpd.GeoDataFrame({"name": []}, geometry=[], crs="EPSG:32633").to_parquet(target)
     result = export.export_package([str(target)], str(tmp_path / "pkg"))
     assert (tmp_path / "pkg" / "EXPORT.json").exists()
     assert result["warnings"], "an unavailable preview must be a warning, not a crash"

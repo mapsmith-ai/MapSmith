@@ -57,7 +57,7 @@ shapely_point = pytest.importorskip("shapely.geometry")
 
 
 def _points(path: Path, long_field: bool = False) -> Path:
-    fields = {"nome": ["a", "b", "c", "d"]}
+    fields = {"name": ["a", "b", "c", "d"]}
     if long_field:
         fields["population_density_2020"] = [1.0, 2.0, 3.0, 4.0]
     gpd.GeoDataFrame(
@@ -114,7 +114,7 @@ def test_export_vector_without_crs_is_refused(tmp_path):
 
     target = tmp_path / "no_crs.parquet"
     gpd.GeoDataFrame(
-        {"nome": ["a"]}, geometry=[shapely_point.Point(0, 0)]
+        {"name": ["a"]}, geometry=[shapely_point.Point(0, 0)]
     ).to_parquet(target)
     with pytest.raises(ValueError, match="coordinate system|CRS"):
         export.export_package([str(target)], str(tmp_path / "package"))
