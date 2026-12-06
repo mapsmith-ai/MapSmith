@@ -408,6 +408,13 @@ def export_package(
                 convert_record = json.loads(convert_manifest.read_text(encoding="utf-8"))
                 kept = data_dir / f"{stem}.convert.provenance.json"
                 shutil.move(str(convert_manifest), kept)
+                # Also the preserved conversion record is delivered only in
+                # normalized form: it quotes the same local paths.
+                kept.write_text(
+                    json.dumps(normalize_manifest(convert_record, local_paths=tuple(paths)), indent=2)
+                    + "\n",
+                    encoding="utf-8",
+                )
                 record = _new_record(path, {"target_format": "gpkg"})
                 # The conversion's CRS decision is carried over with its keys
                 # written literally: a dynamic dict copy would be invisible to

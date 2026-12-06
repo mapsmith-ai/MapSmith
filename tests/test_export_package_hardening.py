@@ -160,6 +160,11 @@ def test_no_local_path_survives_anywhere_in_the_package(tmp_path):
             assert str(tmp_path).replace("\\", "\\\\") not in content.decode(
                 "utf-8", errors="replace"
             ), file.name
+            # Manifests are written with forward slashes on every host:
+            # checking only the backslash form would pass on Windows by accident.
+            assert str(tmp_path).replace("\\", "/") not in content.decode(
+                "utf-8", errors="replace"
+            ), file.name
 
 
 def test_the_exported_html_is_offline_by_construction(tmp_path):
