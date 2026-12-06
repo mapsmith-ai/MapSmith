@@ -46,8 +46,8 @@ hundred-line emitter that never imports MapSmith. Records carry `spec_version`, 
 real MapSmith output against the spec's own validator. The specification is archived and citable
 as [10.5281/zenodo.22205213](https://doi.org/10.5281/zenodo.22205213), a concept DOI that
 resolves to the latest *archived* draft. Records written by 0.8.0 to 0.13.1 declare `1.0.0-draft.10`, and
-0.7.x's declare `1.0.0-draft.8`; `main` declares `1.0.0-draft.12` — no normative change, the same
-records validate against both drafts. If the DOI shows an earlier one, the archive has not caught up, and the
+0.7.x's declare `1.0.0-draft.8`; records written by 0.14.0 declare `1.0.0-draft.12` — no normative
+change, the same records validate against both drafts. If the DOI shows an earlier one, the archive has not caught up, and the
 [repository](https://github.com/mapsmith-ai/manifest-spec) holds the text they are written against. The names MapSmith puts
 in a record beyond the ones the specification defines — every extension check name, and every
 extension field in `crs_decisions` with the reason it is not a synonym of a key the specification
@@ -224,17 +224,20 @@ or from a terminal: `code --add-mcp '{"name":"mapsmith","command":"uvx","args":[
 To check it runs before wiring a client, `uvx mapsmith` starts the server on stdio
 (Ctrl-C to quit) — it speaks MCP, not a CLI, so a silent prompt means it is working.
 
-This page describes **0.13.1**, which is what that command installs. Its
-[release notes](CHANGELOG.md#0131---2026-11-27) add a limit on what reading one Parquet input may
-cost: a GeoParquet of 80 kB could take 2 GB to open, and a very compressible layer of several
-million rows is now refused until the operator raises `MAPSMITH_MAX_INPUT_MEMORY`. **`main` is
-ahead of 0.13.1** — [what is different](CHANGELOG.md#unreleased): the memory limit now also
-covers what an operation *writes* — joins count their fan-out before writing, merges are
-priced on the sum of their inputs, and the verification read-back passes the same cost
-check — plus DuckDB 2.0 support (`duckdb>=1.5,<3`); the plan tools no longer
+This page describes **0.14.0**, which is what that command installs. Its
+[release notes](CHANGELOG.md#0140---2026-12-06) add `export_map_package` — results delivered as a
+self-contained map artifact: an offline HTML map with the workflow and the verification outcome
+per layer, data for ArcGIS Pro and QGIS, provenance records with no local paths — and extend the
+memory limit to what an operation *writes*: joins count their fan-out before writing, merges are
+priced on the sum of their inputs, and the verification read-back passes the same cost check.
+Manifests declare spec `1.0.0-draft.12`, DuckDB 2.0 is supported (`duckdb>=1.5,<3`), and the
+SedonaDB join keeps the input's CRS declaration. The plan tools no longer
 prescribe `validate_plan` before `execute_plan`, and the re-measure of 30 November says a plan
 costs 15.4% more tokens than single calls, so the case for plans stays safety, provenance and
 reproducibility. **New in
+0.13.1** ([release notes](CHANGELOG.md#0131---2026-11-27)): a limit on what reading one Parquet
+input may cost — a GeoParquet of 80 kB could take 2 GB to open, and a very compressible layer of
+several million rows is now refused until the operator raises `MAPSMITH_MAX_INPUT_MEMORY`. **New in
 0.13.0** ([release notes](CHANGELOG.md#0130---2026-11-26)): `tin_interpolation`, and a correction
 to `idw_interpolation`, which answered with row numbers for a misspelled, textual or
 null field; a surface made with it from a layer with nulls should be remade. It also fixed the
@@ -337,7 +340,7 @@ for it:
 ```json
 {
   "spec_version": "1.0.0-draft.12",
-  "producer": {"name": "mapsmith", "version": "0.13.1"},
+  "producer": {"name": "mapsmith", "version": "0.14.0"},
   "operation": "buffer_layer",
   "parameters": {"distance_meters": 300.0},
   "inputs": [{

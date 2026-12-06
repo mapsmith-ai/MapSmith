@@ -6,6 +6,10 @@ All notable changes to MapSmith are documented here, in the format of
 
 ## [Unreleased]
 
+_(nothing yet)_
+
+## [0.14.0] - 2026-12-06
+
 ### Added
 
 - **`export_map_package`: results leave the chat as a defensible map
