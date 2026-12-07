@@ -50,12 +50,11 @@ def available_engines() -> dict[str, bool]:
         status["duckdb"] = True
     except ImportError:
         status["duckdb"] = False
-    try:
-        import sedona.db  # noqa: F401
+    # The Sedona probe must not import the wrapper: the whole point of the
+    # worker is that the server process never loads it. find_spec only looks.
+    from importlib.util import find_spec
 
-        status["sedonadb"] = True
-    except ImportError:
-        status["sedonadb"] = False
+    status["sedonadb"] = find_spec("sedonadb") is not None
     try:
         import exactextract  # noqa: F401
         import rasterio

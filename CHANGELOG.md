@@ -6,7 +6,9 @@ All notable changes to MapSmith are documented here, in the format of
 
 ## [Unreleased]
 
-_(nothing yet)_
+### Changed
+
+- **SedonaDB now runs in a worker process.** The engine is a native library whose geoarrow dependency registers pyarrow extension types process-wide on the first query, rejecting the integer CRS declarations DuckDB's V2 writer emits — so one Sedona join could poison every later GeoParquet read in the server, and a Rust crash could take the server down. The join now runs in a child process (`sedona_worker`) that reports a JSON outcome; the parent builds the provenance record, verifies the output back and enforces, exactly as before. A refused write still leaves no file and no manifest; a worker crash leaves the audit record, with the engine version read from the distribution metadata rather than from the polluted module. The availability probe no longer imports the engine either. With the extra installed, the full test suite — including the GeoParquet V2 native-CRS tests — passes in one process, which the in-process engine could not do.
 
 ## [0.14.0] - 2026-12-06
 

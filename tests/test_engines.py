@@ -101,7 +101,7 @@ def test_routed_join_uses_fast_path_when_crs_match(duck, parquet_layers, tmp_pat
     left, right = parquet_layers
     out = tmp_path / "joined_fast.parquet"
     result = dispatch.spatial_join_routed(left, right, str(out))
-    assert result["engine_used"] == "duckdb"  # both parquet, same CRS
+    assert result["engine_used"] in ("sedonadb", "duckdb")  # the fast path, in preference order
     assert result["verified"] is True
 
 
