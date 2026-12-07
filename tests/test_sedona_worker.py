@@ -111,7 +111,12 @@ def test_a_worker_crash_still_leaves_the_audit_record(tmp_path, monkeypatch):
     manifests = list(tmp_path.glob("*.provenance.json"))
     assert manifests, "a crashed worker must leave its audit record"
     record = json.loads(manifests[0].read_text(encoding="utf-8"))
-    assert record["engine"]["version"] != "unknown"
+    from importlib.util import find_spec
+
+    if find_spec("sedonadb") is not None:
+        assert record["engine"]["version"] != "unknown"
+    else:
+        assert record["engine"]["version"] == "unknown"
 
 
 def test_a_nonzero_exit_is_an_error_even_when_an_outcome_exists(tmp_path, monkeypatch):

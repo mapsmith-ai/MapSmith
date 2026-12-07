@@ -234,7 +234,9 @@ Manifests declare spec `1.0.0-draft.12`, DuckDB 2.0 is supported (`duckdb>=1.5,<
 SedonaDB join keeps the input's CRS declaration. The plan tools no longer
 prescribe `validate_plan` before `execute_plan`, and the re-measure of 30 November says a plan
 costs 15.4% more tokens than single calls, so the case for plans stays safety, provenance and
-reproducibility. **New in
+reproducibility. **`main` is ahead of 0.14.0** — [what is different](CHANGELOG.md#unreleased):
+SedonaDB now runs in a worker process, so a join cannot poison the server's later GeoParquet
+reads or take the server down with it. **New in
 0.13.1** ([release notes](CHANGELOG.md#0131---2026-11-27)): a limit on what reading one Parquet
 input may cost — a GeoParquet of 80 kB could take 2 GB to open, and a very compressible layer of
 several million rows is now refused until the operator raises `MAPSMITH_MAX_INPUT_MEMORY`. **New in
