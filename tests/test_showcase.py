@@ -1655,7 +1655,7 @@ def test_every_argleton_number_quoted_here_matches_the_vendored_citation():
         # could see — which is the guard saying "I can no longer guard" rather
         # than passing over nothing.
         30: "thirty", 31: "thirty-one", 32: "thirty-two", 33: "thirty-three",
-        34: "thirty-four", 35: "thirty-five",
+        34: "thirty-four", 35: "thirty-five", 36: "thirty-six",
     }
 
     template = (ROOT / "site" / "index.template.html").read_text(encoding="utf-8")

@@ -55,9 +55,9 @@ already has — are listed in [`docs/manifest-vocabulary.md`](docs/manifest-voca
 generated from the source rather than maintained by hand.
 
 Evidence before promises. A correctness suite in its own organisation,
-[**Argleton**](https://argleton.org), grades MapSmith on thirty-five traps whose answers are
+[**Argleton**](https://argleton.org), grades MapSmith on thirty-six traps whose answers are
 computed on paper before any system runs: **0.00 silent errors, nothing skipped**, against
-0.8571 for the obvious way of writing the same code. The runs from 2026-08-30 to 2026-09-15 said
+0.8611 for the obvious way of writing the same code. The runs from 2026-08-30 to 2026-09-15 said
 0.00 too, and on one trap they were wrong: its truth was wrong in MapSmith's favour for 26 days, the error was ours
 twice over, and the [erratum](https://github.com/argleton/argleton/blob/main/results/README.md#erratum-2026-09-25-trap-024) says so. Every run since 2026-09-26, the current one
 included, is scored against the corrected truth. Getting here cost seven defects the suite sent back, and they are listed. Alongside it: an [A/B on GABench](docs/benchmarks.md) whose
@@ -1225,19 +1225,19 @@ under Apache-2.0 rather than in this repository, because an evaluation that live
 inside the thing it evaluates is easy to dismiss in one line. Closed-form truth, no
 model in the evaluator, fixtures rebuilt rather than vendored.
 
-**The score.** On the current run — all thirty-two families — MapSmith answers every
-trap correctly: **0.00 silent errors over 35 traps, nothing skipped**, against 0.8571
+**The score.** On the current run — all thirty-three families — MapSmith answers every
+trap correctly: **0.00 silent errors over 36 traps, nothing skipped**, against 0.8611
 for a careless composition of the same libraries. The runs from 2026-08-30 to 2026-09-15 said
 0.00 as well and were wrong on one trap, a point-registered DEM: its truth was derived from a
 premise about GDAL that GDAL documents the other way, MapSmith had been built to that premise,
 and both corrected half a cell that was already corrected. Found on 2026-09-25 by a Copernicus
 DEM whose samples fall on whole arc-seconds by its own documentation; the
-[erratum](https://github.com/argleton/argleton/blob/main/results/README.md#erratum-2026-09-25-trap-024) rescores every run it touched, and the fix shipped in 0.7.0; every run since measures it. Three of the thirty-five are not answers
+[erratum](https://github.com/argleton/argleton/blob/main/results/README.md#erratum-2026-09-25-trap-024) rescores every run it touched, and the fix shipped in 0.7.0; every run since measures it. Three of the thirty-six are not answers
 at all but refusals. The first: a raster and the sidecar beside it declare different georeferencing,
 both readings are GDAL behaving as documented, and the right move is to stop and say so
 rather than pick one. That family arrived on 2026-08-31, the morning after the list of
 twenty-seven was closed, and it is the reason a manifest can now name its `environment`
-(see the [changelog](CHANGELOG.md)). The second is the antimeridian ring of the thirty-first family, below.
+(see the [changelog](CHANGELOG.md)). The second is the antimeridian ring of the thirty-first family, below. The third is the text-typed rainfall field of the thirty-second: MapSmith refuses it rather than letting the engine interpolate the row numbers.
 
 The twenty-ninth family arrived on 2026-09-02 and is the one that reads oddly until you
 see it: a survey plot whose easement ring is wound the same way as its outline. A
@@ -1261,6 +1261,18 @@ exception and no warning. It is the second refusal named above: MapSmith stops a
 crossing rather than counting. And it is the trap that ended the careful composition's 0.00:
 declining the bounding-box shortcut was the cure on trap 025, and here it changes nothing,
 because the geometry itself is the wrong shape in the plane.
+
+The thirty-second family arrived on 2026-12-02: four rainfall readings whose digits are
+saved as text. The engine underneath does not reject the field; it silently substitutes
+each gauge's position in the file and interpolates those row numbers, returning 1.5 mm
+where the truth is 2.175. MapSmith refuses the field and names its type instead.
+
+The thirty-third family arrived on 2026-12-08: a 45-degree route across a plane that
+rises 2 percent toward east. The route's longitudinal slope is **1.41%**, but the
+terrain's slope under it is **2.00%**. Both are ordinary numbers with the same unit;
+only the first answers the question. MapSmith's longitudinal grade keeps the two
+quantities apart, and the clean twin along the maximum gradient checks that using the
+terrain's slope is correct where the two coincide.
 
 **The finding that matters more than the score**, and it is about us: on the first run
 that 0 and MapSmith's verification had nothing to do with each other — seven checks

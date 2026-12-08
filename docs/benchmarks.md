@@ -765,23 +765,29 @@ organisation on purpose: an evaluation that lives inside the thing it
 evaluates is dismissed in one line, and it would deserve it. Current results:
 [argleton.org](https://argleton.org), rendered by CI from real runs.
 
-What it says about MapSmith 0.13.1 (all thirty-two families, engine tier, `spec_commit`
-[`65af9c5`](https://github.com/argleton/argleton/tree/main/results/2026-12-02-trap-035)):
+What it says about MapSmith 0.14.1 (all thirty-three families, engine tier, `spec_commit`
+[`d36c3a8`](https://github.com/argleton/argleton/tree/main/results/2026-12-08-trap-036)):
 
 | | silent error rate | completion rate | traps run | not applicable |
 |---|---|---|---|---|
-| MapSmith | **0.00** | 1.00 | 35 | 0 |
-| naive composition (read file, take statistic) | 0.8571 | 1.00 | 35 | 0 |
+| MapSmith | **0.00** | 1.00 | 36 | 0 |
+| naive composition (read file, take statistic) | 0.8611 | 1.00 | 36 | 0 |
 
-The current run measures the 0.13.1 release. The thirty-second family, landed the day
-after the run of 2026-12-01, is the one this table used to miss: interpolation. Until
-then the row read 0.00 through every release in which `idw_interpolation` could answer
-with row numbers under `verified: true` — found by our own review and fixed in 0.13.0,
-not caught by a probe. Family thirty-two is that defect built as a probe: readings
-that are numbers typed as text, and a system that interpolates the feature's position
-in the file instead of the field. MapSmith refuses the field — "is object, not a
-number" — and a refusal counts as neither a pass nor a silent error, so the rate stays
-0.00 with the suite now covering the ground. The runs from
+The current run measures the 0.14.1 release. The thirty-third family asks for the
+longitudinal slope of a 45-degree route across a plane that rises 2 percent toward
+east: the answer is 1.41 percent, while the terrain's slope under the route is 2.00.
+MapSmith's longitudinal grade keeps those quantities apart; the naive composition,
+the careful GeoPandas composition, whitebox-workflows and all three QGIS rows report
+the terrain's value and fail silently.
+
+The thirty-second family, landed on 2026-12-02, is the one this table used to miss:
+interpolation. Until then the row read 0.00 through every release in which
+`idw_interpolation` could answer with row numbers under `verified: true` — found by
+our own review and fixed in 0.13.0, not caught by a probe. Family thirty-two is that
+defect built as a probe: readings that are numbers typed as text, and a system that
+interpolates the feature's position in the file instead of the field. MapSmith refuses
+the field — "is object, not a number" — and a refusal counts as neither a pass nor a
+silent error, so the rate stays 0.00 with the suite now covering the ground. The runs from
 2026-08-30 to 2026-09-15 scored trap 024 against a wrong truth in MapSmith's favour: the
 [erratum](https://github.com/argleton/argleton/blob/main/results/README.md#erratum-2026-09-25-trap-024) recounts them,
 and the section below the next one says what the trap was and why the fix made it worse.
@@ -790,7 +796,8 @@ and the section below the next one says what the trap was and why the fix made i
 morning with a twenty-eighth — one raster carrying two georeferencings, which is why a manifest
 can now record its `environment`. The twenty-ninth followed on 2026-09-02, and the thirtieth on
 2026-10-29, and the thirty-first on 2026-12-01, and the thirty-second — the
-interpolation family above — on 2026-12-02; the run above covers all thirty-two. The last four of the
+interpolation family above — on 2026-12-02, and the thirty-third — directional slope —
+on 2026-12-08; the run above covers all thirty-three. The last four of the
 twenty-seven cost this project two defects. A DEM whose rows run south to north — legal, and
 what a NetCDF or GRIB conversion produces — made a 5.7 degree slope come back as 45 with the output raster written at
 the origin, and **all five verification checks passed**: the coordinate system had survived and
