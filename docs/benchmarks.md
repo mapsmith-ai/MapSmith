@@ -766,7 +766,7 @@ evaluates is dismissed in one line, and it would deserve it. Current results:
 [argleton.org](https://argleton.org), rendered by CI from real runs.
 
 What it says about MapSmith 0.14.1 (all thirty-three families, engine tier, `spec_commit`
-[`d36c3a8`](https://github.com/argleton/argleton/tree/main/results/2026-12-08-trap-036)):
+[`e4647e8`](https://github.com/argleton/argleton/tree/main/results/2026-12-08-trap-036)):
 
 | | silent error rate | completion rate | traps run | not applicable |
 |---|---|---|---|---|
@@ -777,8 +777,8 @@ The current run measures the 0.14.1 release. The thirty-third family asks for th
 longitudinal slope of a 45-degree route across a plane that rises 2 percent toward
 east: the answer is 1.41 percent, while the terrain's slope under the route is 2.00.
 MapSmith's longitudinal grade keeps those quantities apart; the naive composition,
-the careful GeoPandas composition, whitebox-workflows and all three QGIS rows report
-the terrain's value and fail silently.
+whitebox-workflows and all three QGIS rows report the terrain's value and fail
+silently. GeoPandas has no terrain or route-slope operation and is `unsupported`.
 
 The thirty-second family, landed on 2026-12-02, is the one this table used to miss:
 interpolation. Until then the row read 0.00 through every release in which
