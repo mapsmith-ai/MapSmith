@@ -1712,6 +1712,15 @@ def test_every_argleton_number_quoted_here_matches_the_vendored_citation():
             )
 
 
+def test_the_benchmark_states_the_refusal_rule_as_scored():
+    import re
+
+    text = (ROOT / "docs" / "benchmarks.md").read_text(encoding="utf-8")
+    assert re.search(r"a refusal that names a real defect counts\s+as a pass on a trap", text)
+    assert re.search(r"refusing a solvable clean probe fails completion", text)
+    assert "a refusal counts as neither a pass nor a silent error" not in text
+
+
 def test_the_readme_catalog_counts_are_the_real_ones():
     """Two numbers in the discovery section, both hand-typed, both already wrong.
 

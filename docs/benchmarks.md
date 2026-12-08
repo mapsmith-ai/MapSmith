@@ -786,8 +786,9 @@ interpolation. Until then the row read 0.00 through every release in which
 our own review and fixed in 0.13.0, not caught by a probe. Family thirty-two is that
 defect built as a probe: readings that are numbers typed as text, and a system that
 interpolates the feature's position in the file instead of the field. MapSmith refuses
-the field — "is object, not a number" — and a refusal counts as neither a pass nor a
-silent error, so the rate stays 0.00 with the suite now covering the ground. The runs from
+the field — "is object, not a number" — and a refusal that names a real defect counts
+as a pass on a trap, while refusing a solvable clean probe fails completion, so the
+rate stays 0.00 with the suite now covering the ground. The runs from
 2026-08-30 to 2026-09-15 scored trap 024 against a wrong truth in MapSmith's favour: the
 [erratum](https://github.com/argleton/argleton/blob/main/results/README.md#erratum-2026-09-25-trap-024) recounts them,
 and the section below the next one says what the trap was and why the fix made it worse.
