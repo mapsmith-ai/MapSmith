@@ -211,18 +211,21 @@ a step consumes an earlier step output. References have no field selection: $ste
 In run_sql, list every dataset used by the query in input_paths, using literal initial-input names
 or $step_id references. Read an initial dataset with read_parquet('input_1') and an earlier output
 with read_parquet('$step_id'). Each step's output describes what the operation actually produces under
-its declared output guarantees, not the requested output: never relabel a vector as a table or map,
+its declared output guarantees, not the requested output. A vector dataset may be declared
+as a table when the caller consumes it tabularly; never use number for a vector writer,
 and never replace an operation's cardinality guarantee with the desired result's cardinality.
 Every dataset-writing step needs output_path. If an operation already returns a requested value,
 do not add another operation to recompute it: network_shortest_path returns total_cost, so do not
-add measure_length for it. buffer_layer and centroid_layer must keep same_as_input even when the
-request asks for one result. For example, {{"operation": "centroid_layer", "output":
-{{"kind": "vector", "geometry": "point", "cardinality": "same_as_input"}}}} is correct even for one point.
+add measure_length for it. buffer_layer and centroid_layer normally keep same_as_input;
+cardinality one is valid only when exactly one direct upstream output already guarantees one.
+For example, {{"operation": "centroid_layer", "output":
+{{"kind": "vector", "geometry": "point", "cardinality": "same_as_input"}}}} is correct for one point.
 Likewise, {{"operation": "simplify_layer", "output":
 {{"kind": "vector", "geometry": "polygon", "cardinality": "same_as_input"}}}} is correct for one area.
 service_area and reproject_raster require output_path. For example,
 {{"operation": "service_area", "arguments": {{"output_path": "reachable.parquet"}}}} has a required output path.
-select_features and simplify_layer require output_path. select_features produces vector, never table.
+select_features and simplify_layer require output_path. select_features produces a vector dataset,
+which may be declared table when a tabular consumer follows, but never number.
 describe_dataset produces description, never table. Include every requested output, not just every
 operation: if the request names multiple results, each needs its own output branch.
 Operations returning an answer object, including compare_layers and summarize_field, must declare
@@ -573,15 +576,23 @@ def output_matches(case: dict[str, Any], got: list[str], steps: list[dict[str, A
     if steps:
         typed = Plan.model_validate({"goal": case["goal"], "steps": steps})
         operations = available_operations()
+        from mapsmith.plans.models import REFERENCE
+
+        contracts = {step.id: step.output for step in typed.steps if step.output is not None}
         for step in typed.steps:
             if step.operation not in operations:
                 return False
+            direct_inputs = [
+                contract
+                for value in step.arguments.values()
+                for item in (value if isinstance(value, list) else [value])
+                if isinstance(item, str) and REFERENCE.fullmatch(item)
+                if (contract := contracts.get(item[1:])) is not None
+            ]
             errors = []
-            _check_output_contract(step, operations[step.operation], errors)
+            _check_output_contract(step, operations[step.operation], errors, direct_inputs)
             if errors:
                 return False
-        from mapsmith.plans.models import REFERENCE
-
         referenced = set()
         for step in typed.steps:
             for value in step.arguments.values():

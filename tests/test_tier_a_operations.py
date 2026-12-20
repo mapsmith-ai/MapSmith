@@ -57,6 +57,19 @@ def test_join_keeps_leading_zeros(municipalities, tmp_path):
     assert int(gpd.read_parquet(out)["population"].sum()) == 100_000
 
 
+def test_join_accepts_a_parquet_table_and_keeps_leading_zeros(municipalities, tmp_path):
+    import pandas as pd
+
+    layer, csv_table = municipalities
+    table = tmp_path / "population.parquet"
+    pd.read_csv(csv_table, dtype={"istat_code": str}).to_parquet(table)
+    out = tmp_path / "joined-from-parquet.parquet"
+    result = vector.join_table(layer, str(table), str(out), on="istat_code")
+    assert result["unmatched_features"] == 0
+    assert result["feature_count"] == 12
+    assert int(gpd.read_parquet(out)["population"].sum()) == 100_000
+
+
 def test_join_reports_the_fan_out(tmp_path):
     parcels = tmp_path / "parcels.parquet"
     gpd.GeoDataFrame(

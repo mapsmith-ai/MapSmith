@@ -23,7 +23,7 @@ from typing import Any
 
 from .. import catalog, verify, workspace
 from ..engines import dispatch
-from .models import REFERENCE, Issue, Plan, SimulatedOutput, ValidationReport
+from .models import REFERENCE, Issue, OutputContract, Plan, SimulatedOutput, ValidationReport
 from .registry import BINDINGS, PARAM_TYPES, Binding
 
 UNKNOWN_CRS = verify.UNKNOWN_CRS
@@ -73,7 +73,10 @@ def _catalog_entry(name: str) -> dict[str, Any] | None:
     return None
 
 
-def _check_output_contract(step: Any, entry: dict[str, Any], errors: list[Issue]) -> None:
+def _check_output_contract(
+    step: Any, entry: dict[str, Any], errors: list[Issue],
+    direct_inputs: list[OutputContract] | None = None,
+) -> None:
     contract = step.output
     if contract is None:
         return
@@ -88,7 +91,7 @@ def _check_output_contract(step: Any, entry: dict[str, Any], errors: list[Issue]
         "vector": {"dataset:vector"},
         "raster": {"dataset:raster"},
         "map": {"dataset:vector"},
-        "table": {"answer"},
+        "table": {"answer", "dataset:vector"},
         "number": {"answer"},
         "description": {"description", "answer"},
     }
@@ -114,6 +117,13 @@ def _check_output_contract(step: Any, entry: dict[str, Any], errors: list[Issue]
     if unguaranteed or (
         cardinality
         and contract.cardinality not in {"unknown", cardinality}
+        and not (
+            cardinality == "same_as_input"
+            and contract.cardinality == "one"
+            and direct_inputs is not None
+            and len(direct_inputs) == 1
+            and direct_inputs[0].cardinality == "one"
+        )
     ):
         errors.append(Issue(
             code="OUTPUT_CARDINALITY_UNGUARANTEED",
@@ -444,6 +454,8 @@ def _check_reference_contract(
     if contract is None:
         return
     accepted = set(entry.get("applicability", {}).get("inputs", []))
+    if step.operation == "join_table":
+        accepted = {"table"} if arg == "table_path" else {"vector"}
     input_kind = "vector" if contract.kind == "map" else contract.kind
     if not accepted.intersection({input_kind, "dataset"}):
         errors.append(Issue(
@@ -669,7 +681,7 @@ def validate_structure(plan: Plan) -> ValidationReport:
             ))
             continue
         _check_arguments(step.id, entry, step.arguments, errors)
-        _check_output_contract(step, entry, errors)
+        direct_inputs: list[OutputContract] = []
         context = _StepContext(
             index=index, order=order, simulated=simulated,
             literal_outputs={}, workspace=None, crs_matters=False,
@@ -690,6 +702,9 @@ def validate_structure(plan: Plan) -> ValidationReport:
                 )
                 if referenced is not None:
                     _check_reference_contract(step, arg, entry, referenced, errors)
+                    if referenced.contract is not None:
+                        direct_inputs.append(referenced.contract)
+        _check_output_contract(step, entry, errors, direct_inputs)
         output_path = step.arguments.get(binding.output_arg) if binding.output_arg else None
         if isinstance(output_path, str) and output_path:
             simulated[step.id] = SimulatedOutput(
@@ -731,7 +746,7 @@ def validate(plan: Plan) -> ValidationReport:
         entry, binding = resolved
 
         _check_arguments(step.id, entry, step.arguments, errors)
-        _check_output_contract(step, entry, errors)
+        direct_inputs: list[OutputContract] = []
         _check_step_extras(step, binding, workspace, errors, warnings)
 
         context = _StepContext(
@@ -753,6 +768,8 @@ def validate(plan: Plan) -> ValidationReport:
                 if isinstance(resolved_input, SimulatedOutput):
                     input_crs[arg] = resolved_input.crs
                     _check_reference_contract(step, arg, entry, resolved_input, errors)
+                    if resolved_input.contract is not None:
+                        direct_inputs.append(resolved_input.contract)
                 elif resolved_input is not None:
                     input_crs[arg] = resolved_input
 
@@ -767,6 +784,9 @@ def validate(plan: Plan) -> ValidationReport:
                     )
                     if isinstance(resolved_input, SimulatedOutput):
                         _check_reference_contract(step, arg, entry, resolved_input, errors)
+                        if resolved_input.contract is not None:
+                            direct_inputs.append(resolved_input.contract)
+        _check_output_contract(step, entry, errors, direct_inputs)
 
         output_path = _resolve_output(
             step, binding, workspace, seen_outputs, external_inputs, errors, warnings

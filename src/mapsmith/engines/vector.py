@@ -1596,7 +1596,7 @@ def join_table(
     on: str,
     how: str = "left",
 ) -> dict[str, Any]:
-    """Join a CSV table onto a layer by a key column, keys read as text.
+    """Join a CSV or Parquet table onto a layer by a key column, keys read as text.
 
     Two things go wrong in this operation and neither raises anything, so both
     are handled here rather than left to the caller.
@@ -1625,12 +1625,18 @@ def join_table(
         )
     # dtype=str on the key alone: the other columns keep their natural types,
     # because turning a population into a string would trade one silent defect
-    # for another.
-    table = pd.read_csv(table_path, dtype={on: str})
+    # for another. Parquet goes through the same input-cost guard as the other
+    # engine reads, without forcing a table into a vector/CRS model.
+    if str(table_path).lower().endswith(".parquet"):
+        readers.refuse_costly_parquet(table_path)
+        table = pd.read_parquet(table_path)
+    else:
+        table = pd.read_csv(table_path, dtype={on: str})
     if on not in table.columns:
         raise ValueError(
             f"key column {on!r} is not in {table_path}. Available: {list(table.columns)}"
         )
+    table[on] = table[on].astype(str)
 
     record = ProvenanceRecord(
         operation="join_table",

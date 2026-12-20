@@ -2523,13 +2523,13 @@ OPERATIONS: list[dict[str, Any]] = [
         "workload": "sql",
         "category": "vector",
         "produces": "dataset:vector",
-        "applicability": {"inputs": ["vector"], "requires_projected_crs": False, 'dataset_inputs': 2},
-        "summary": "Join a CSV table onto a layer by key, keys read as text and fan-out measured",
+        "applicability": {"inputs": ["vector", "table"], "requires_projected_crs": False, 'dataset_inputs': 2},
+        "summary": "Join a CSV or Parquet table onto a layer by key, keys read as text and fan-out measured",
         "phrasings": "attach a spreadsheet by a shared key; bring in the csv columns; look up values by id",
         "distinguishes": "Matches rows by a shared key column, not by location. Use spatial_join when the "
         "relationship is where things are rather than an identifier they share.",
         "description": (
-            "Join attributes from a CSV onto a layer. Keys are read as TEXT on both sides, always: a reader that infers types turns the identifier '001' into 1, which matches nothing, and rows drop out of an inner join with no error — leading zeros are the norm in ISTAT, FIPS, INSEE and postal codes. Cardinality is measured rather than assumed: if the table has more than one row per key the join multiplies features, and any sum over the result double-counts them, so the before/after counts and the duplicate keys are reported in the manifest and in the result. Called through run_operation."
+            "Join attributes from a CSV or Parquet table onto a layer. Keys are read as TEXT on both sides, always: a reader that infers types turns the identifier '001' into 1, which matches nothing, and rows drop out of an inner join with no error — leading zeros are the norm in ISTAT, FIPS, INSEE and postal codes. Cardinality is measured rather than assumed: if the table has more than one row per key the join multiplies features, and any sum over the result double-counts them, so the before/after counts and the duplicate keys are reported in the manifest and in the result. Called through run_operation."
         ),
         "parameters": [
             {
@@ -2542,7 +2542,7 @@ OPERATIONS: list[dict[str, Any]] = [
                 "name": "table_path",
                 "type": "str",
                 "required": True,
-                "description": "CSV file with the attributes",
+                "description": "CSV or Parquet file with the attributes",
             },
             {
                 "name": "output_path",
@@ -5564,7 +5564,7 @@ def _compact(op: dict[str, Any]) -> dict[str, Any]:
 CHOOSABLE = 30
 
 
-APPLICABILITY_KINDS = {"vector", "raster", "dataset", "plan"}
+APPLICABILITY_KINDS = {"vector", "raster", "table", "dataset", "plan"}
 
 
 #: The geometry families a vector input can declare, and what each covers. Point
@@ -5632,7 +5632,7 @@ def applicable(
     entry declares (no model, no scores), and its outcome is a statement simple
     enough to put in a manifest: "this operation was offered because the input
     is a projected raster". ``input_kind`` keeps entries that accept that kind
-    (entries accepting any ``dataset`` match vector and raster); ``projected=False``
+    (entries accepting any ``dataset`` match vector, raster and table); ``projected=False``
     drops entries that require a projected CRS — the ones that would refuse the
     data anyway.
 
@@ -5721,9 +5721,9 @@ def applicable(
         block = op["applicability"]
         if input_kind is not None:
             accepted = set(block["inputs"])
-            widened = accepted | ({"vector", "raster"} if "dataset" in accepted else set())
+            widened = accepted | ({"vector", "raster", "table"} if "dataset" in accepted else set())
             if "none" not in accepted and input_kind not in widened and not (
-                input_kind == "dataset" and accepted & {"vector", "raster", "dataset"}
+                input_kind == "dataset" and accepted & {"vector", "raster", "table", "dataset"}
             ):
                 continue
         if projected is False and block["requires_projected_crs"]:

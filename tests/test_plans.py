@@ -11,6 +11,7 @@ from shapely.geometry import LineString, Point, box
 from mapsmith import catalog
 from mapsmith.plans import Plan, execute, validate
 from mapsmith.plans.registry import BINDINGS
+from mapsmith.plans.validator import validate_structure
 
 
 def codes(report):
@@ -254,6 +255,101 @@ def test_interactive_operations_are_not_plannable():
         make_plan({"id": "s1", "operation": "preview_map", "arguments": {}})
     )
     assert codes(report) == ["NOT_PLANNABLE"]
+
+
+def test_vector_output_can_be_a_table_but_not_a_number(wells, tmp_path):
+    step = {
+        "id": "selected", "operation": "select_features",
+        "arguments": {
+            "input_path": wells, "output_path": str(tmp_path / "selected.parquet"),
+            "by": "field_equals", "field": "name", "value": "a",
+        },
+        "output": {"kind": "table"},
+    }
+    assert validate(make_plan(step)).valid
+    step["output"] = {"kind": "number"}
+    assert codes(validate(make_plan(step))) == ["OUTPUT_KIND_MISMATCH"]
+
+
+@pytest.mark.parametrize("validator", [validate_structure, validate])
+def test_same_as_input_cardinality_follows_the_direct_upstream_guarantee(wells, tmp_path, validator):
+    steps = [
+        {
+            "id": "selected", "operation": "select_features",
+            "arguments": {
+                "input_path": wells, "output_path": str(tmp_path / "selected.parquet"),
+                "by": "field_equals", "field": "name", "value": "a",
+            },
+            "output": {"kind": "vector", "cardinality": "one"},
+        },
+        {
+            "id": "buffered", "operation": "buffer_layer",
+            "arguments": {
+                "input_path": "$selected", "distance_meters": 10,
+                "output_path": str(tmp_path / "buffered.parquet"),
+            },
+            "output": {"kind": "vector", "cardinality": "one"},
+        },
+    ]
+    assert validator(make_plan(*steps)).valid
+    steps[0]["output"]["cardinality"] = "unknown"
+    assert codes(validator(make_plan(*steps))) == ["OUTPUT_CARDINALITY_UNGUARANTEED"]
+
+
+def test_same_as_input_cardinality_requires_one_unambiguous_direct_guarantee(wells, tmp_path):
+    from mapsmith.plans.models import OutputContract
+    from mapsmith.plans.validator import _check_output_contract
+
+    step = make_plan({
+        "id": "buffered", "operation": "buffer_layer",
+        "arguments": {
+            "input_path": wells, "distance_meters": 10,
+            "output_path": str(tmp_path / "buffered.parquet"),
+        },
+        "output": {"kind": "vector", "cardinality": "one"},
+    }).steps[0]
+    entry = next(op for op in catalog.OPERATIONS if op["name"] == "buffer_layer")
+    errors = []
+    _check_output_contract(
+        step,
+        entry,
+        errors,
+        direct_inputs=[
+            OutputContract(kind="vector", cardinality="one"),
+            OutputContract(kind="vector", cardinality="one"),
+        ],
+    )
+    assert [error.code for error in errors] == ["OUTPUT_CARDINALITY_UNGUARANTEED"]
+
+
+def test_execute_join_table_with_a_parquet_upstream_table(tmp_path):
+    source = tmp_path / "leading-zero.parquet"
+    gpd.GeoDataFrame(
+        {"name": ["001"]}, geometry=[Point(9.19, 45.46)], crs="EPSG:4326"
+    ).to_parquet(source)
+    steps = [
+        {
+            "id": "inventory", "operation": "run_sql",
+            "arguments": {
+                "query": "SELECT '001' AS name, 9500 AS population",
+                "output_path": str(tmp_path / "inventory.parquet"),
+            },
+            "output": {"kind": "table"},
+        },
+        {
+            "id": "joined", "operation": "join_table",
+            "arguments": {
+                "input_path": str(source), "table_path": "$inventory", "on": "name",
+                "output_path": str(tmp_path / "joined.parquet"),
+            },
+            "output": {"kind": "vector", "geometry": "point"},
+        },
+    ]
+    result = execute(make_plan(*steps))
+    assert result["executed"] is True, result
+    joined = gpd.read_parquet(tmp_path / "joined.parquet")
+    assert joined["name"].tolist() == ["001"]
+    assert int(joined["population"].sum()) == 9500
 
 
 def test_duplicate_step_ids(wells, tmp_path):

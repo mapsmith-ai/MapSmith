@@ -74,6 +74,7 @@
             "enum": [
               "vector",
               "raster",
+              "table",
               "dataset",
               "plan",
               "none"

@@ -237,6 +237,82 @@ def test_table_output_accepts_vector_dataset():
     assert bench.output_matches(case, ["select_features"], steps)
 
 
+def test_join_table_accepts_a_tabular_upstream_input():
+    steps = [
+        {
+            "id": "stands", "operation": "select_features",
+            "arguments": {
+                "input_path": "input_1", "output_path": "stands.parquet",
+                "by": "field_equals", "field": "place", "value": "stand",
+            },
+            "output": {"kind": "vector", "geometry": "polygon"},
+        },
+        {
+            "id": "inventory", "operation": "run_sql",
+            "arguments": {"query": "SELECT 1", "output_path": "inventory.parquet"},
+            "output": {"kind": "table"},
+        },
+        {
+            "id": "joined", "operation": "join_table",
+            "arguments": {
+                "input_path": "$stands", "table_path": "$inventory", "on": "stand_id",
+                "output_path": "joined.parquet",
+            },
+            "output": {"kind": "vector", "geometry": "polygon"},
+        },
+    ]
+    assert bench.structural_error_codes(steps, 2) == []
+
+
+def test_join_table_rejects_a_table_as_its_primary_vector_input():
+    steps = [
+        {
+            "id": "inventory", "operation": "run_sql",
+            "arguments": {"query": "SELECT 1", "output_path": "inventory.parquet"},
+            "output": {"kind": "table"},
+        },
+        {
+            "id": "joined", "operation": "join_table",
+            "arguments": {
+                "input_path": "$inventory", "table_path": "$inventory", "on": "stand_id",
+                "output_path": "joined.parquet",
+            },
+            "output": {"kind": "vector", "geometry": "polygon"},
+        },
+    ]
+    assert bench.structural_error_codes(steps, 1) == ["INPUT_KIND_MISMATCH"]
+
+
+def test_join_table_rejects_a_raster_as_its_tabular_input():
+    steps = [
+        {
+            "id": "stands", "operation": "select_features",
+            "arguments": {
+                "input_path": "input_1", "output_path": "stands.parquet",
+                "by": "field_equals", "field": "place", "value": "stand",
+            },
+            "output": {"kind": "vector", "geometry": "polygon"},
+        },
+        {
+            "id": "grid", "operation": "reproject_raster",
+            "arguments": {
+                "input_path": "input_2", "output_path": "grid.tif",
+                "target_crs": "EPSG:32633", "resampling": "nearest",
+            },
+            "output": {"kind": "raster"},
+        },
+        {
+            "id": "joined", "operation": "join_table",
+            "arguments": {
+                "input_path": "$stands", "table_path": "$grid", "on": "stand_id",
+                "output_path": "joined.parquet",
+            },
+            "output": {"kind": "vector", "geometry": "polygon"},
+        },
+    ]
+    assert bench.structural_error_codes(steps, 2) == ["INPUT_KIND_MISMATCH"]
+
+
 def test_table_output_accepts_numeric_answer():
     case = next(c for c in bench.load_cases() if c["id"] == "processing-016")
     steps = [{
@@ -292,11 +368,36 @@ def test_only_executable_operations_are_offered_to_the_planner():
     assert {"preview_map", "validate_plan", "execute_plan"}.isdisjoint(bench.available_operations())
 
 
+def test_output_matches_accepts_a_direct_upstream_one_guarantee():
+    case = {"goal": "one buffered well", "output": {"kind": "vector", "cardinality": "one"}}
+    steps = [
+        {
+            "id": "selected", "operation": "select_features",
+            "arguments": {
+                "input_path": "input_1", "output_path": "selected.parquet",
+                "by": "field_equals", "field": "name", "value": "a",
+            },
+            "output": {"kind": "vector", "cardinality": "one"},
+        },
+        {
+            "id": "buffered", "operation": "buffer_layer",
+            "arguments": {
+                "input_path": "$selected", "distance_meters": 10,
+                "output_path": "buffered.parquet",
+            },
+            "output": {"kind": "vector", "cardinality": "one"},
+        },
+    ]
+    assert bench.output_matches(case, ["select_features", "buffer_layer"], steps)
+
+
 def test_prompt_separates_operation_output_from_requested_output(case):
     text = bench.prompt_for(case).lower()
     assert "operation actually produces" in text
     assert "declared output guarantees" in text
     assert "not the requested output" in text
+    assert "exactly one direct upstream output" in text
+    assert "may be declared" in text and "table" in text
 
 
 def test_prompt_rejects_partial_approximations(case):
@@ -350,7 +451,9 @@ def test_prompt_does_not_recompute_operation_results(case):
 
 
 def test_prompt_names_common_cardinality_guarantees(case):
-    assert "buffer_layer and centroid_layer must keep same_as_input" in bench.prompt_for(case).lower()
+    text = bench.prompt_for(case).lower()
+    assert "buffer_layer and centroid_layer normally keep same_as_input" in text
+    assert "exactly one direct upstream output already guarantees one" in text
 
 
 def test_prompt_refuses_simulated_original_data_writes(case):
@@ -540,10 +643,11 @@ def test_prompt_names_remaining_operation_contracts(case):
     text = " ".join(bench.prompt_for(case).lower().split())
     assert "network_shortest_path returns total_cost" in text
     assert "service_area and reproject_raster require output_path" in text
-    assert "select_features produces vector" in text
+    assert "select_features produces a vector dataset" in text
+    assert "may be declared table" in text
     assert "same output_path" in text
     assert "single container" in text
-    assert "must keep same_as_input" in text
+    assert "normally keep same_as_input" in text
 
 
 def test_network_route_case_supplies_required_coordinates():

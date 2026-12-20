@@ -6,6 +6,14 @@ All notable changes to MapSmith are documented here, in the format of
 
 ## [Unreleased]
 
+### Fixed
+
+- Plan validation now accepts `table` as the declared kind of a vector dataset
+  and propagates a single, unambiguous upstream `one` cardinality guarantee
+  instead of rejecting it against `same_as_input`.
+- `join_table` now accepts tabular upstream inputs in its applicability
+  contract and in the operation schema, matching what the operation executes.
+
 - Records keep declaring `spec_version` `1.0.0-draft.12`.
 
 ## [0.14.1] - 2026-12-07

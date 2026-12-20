@@ -908,7 +908,8 @@ def list_operations(
     So fill these in whenever you know them, and you usually do:
 
     - **input_kind** — what you are holding: 'vector' (points, lines, polygons),
-      'raster' (a grid, a GeoTIFF), 'dataset' (either), 'plan', or 'none'.
+      'raster' (a grid, a GeoTIFF), 'table' (CSV or Parquet), 'dataset' (any
+      dataset kind), 'plan', or 'none'.
     - **produces** — what you want back: 'dataset:vector', 'dataset:raster',
       'answer' (a number, nothing written), 'description' (what something IS,
       rather than a computation over it), 'plan_result'.

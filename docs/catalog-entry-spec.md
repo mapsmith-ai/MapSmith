@@ -64,7 +64,7 @@ pointed at" stays one question.
 
 ### `applicability.inputs` — what it can be pointed at
 
-`vector`, `raster`, `dataset` (either), `plan`, or `none`.
+`vector`, `raster`, `table`, `dataset` (any dataset kind), `plan`, or `none`.
 
 `none` is not an empty list. It means the operation takes no dataset at all — a
 question about a coordinate system, a distance between two coordinates — and an

@@ -18,7 +18,7 @@ from mapsmith import catalog
 # The distinction matters to the filter — an operation that needs no data is
 # applicable whatever data you hold, while an empty list would read as "applies
 # to nothing" and quietly drop it from every result.
-ALLOWED_INPUTS = {"vector", "raster", "dataset", "plan", "none"}
+ALLOWED_INPUTS = {"vector", "raster", "table", "dataset", "plan", "none"}
 
 
 @pytest.mark.parametrize("op", catalog.OPERATIONS, ids=lambda op: op["name"])
@@ -133,6 +133,12 @@ def test_the_filter_narrows_before_ranking_deterministically():
 
     with pytest.raises(ValueError, match="input_kind must be"):
         catalog.applicable("tabular")
+
+
+def test_table_is_a_public_input_kind_and_dataset_widening_includes_it():
+    names = {op["name"] for op in catalog.applicable("table")}
+    assert "join_table" in names
+    assert "run_sql" in names  # dataset means vector, raster, or table
 
 
 def test_search_applies_the_filter_before_bm25():
