@@ -1448,6 +1448,17 @@ def _spec_fixtures(tmp_path):
 
     fixtures["qgis_processing"] = qgis_fixture
 
+    from mapsmith.engines import saga
+
+    def natural_neighbour_fixture():
+        if not stacks._saga_cmd():
+            raise ImportError("SAGA is not installed")
+        return saga.natural_neighbour_interpolation(
+            str(quad), out("natural_neighbour.tif"), field_name="v", cell_size=10.0
+        )
+
+    fixtures["natural_neighbour_interpolation"] = natural_neighbour_fixture
+
     fixtures.update({
         "resample_raster": lambda: raster.resample(
             str(grid), out("res.tif"), 50, "nearest"

@@ -109,6 +109,17 @@ def _qgis_process() -> str | None:
     return None
 
 
+def _saga_cmd() -> str | None:
+    """The SAGA command line executable, on PATH or bundled with QGIS."""
+    if found := shutil.which("saga_cmd"):
+        return found
+    for root in sorted(pathlib.Path(r"C:\Program Files").glob("QGIS *"), reverse=True):
+        candidate = root / "apps" / "saga" / "saga_cmd.exe"
+        if candidate.exists():
+            return str(candidate)
+    return None
+
+
 @functools.lru_cache(maxsize=1)
 def installed() -> dict[str, Any]:
     """What is on this machine, without taking a licence.

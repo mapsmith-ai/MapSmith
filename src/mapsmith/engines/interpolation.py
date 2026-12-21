@@ -181,7 +181,11 @@ def sample_values(
 
 
 def _distinct_samples(
-    coordinates: np.ndarray, values: np.ndarray, points_path: str, field_name: str
+    coordinates: np.ndarray,
+    values: np.ndarray,
+    points_path: str,
+    field_name: str,
+    operation: str = "tin_interpolation",
 ) -> tuple[np.ndarray, np.ndarray]:
     """One location, one value: the distinct x, y pairs and the value at each.
 
@@ -192,7 +196,7 @@ def _distinct_samples(
     """
     distinct, inverse = np.unique(coordinates, axis=0, return_inverse=True)
     # As soon as the count exists, and before the hull and the grouping below.
-    limits.refuse_too_many_points(len(distinct), "tin_interpolation")
+    limits.refuse_too_many_points(len(distinct), operation)
     inverse = np.asarray(inverse).reshape(-1)
     lowest = np.full(len(distinct), np.inf)
     highest = np.full(len(distinct), -np.inf)
@@ -204,7 +208,7 @@ def _distinct_samples(
         raise ValueError(
             f"{conflicting.size} location(s) in {points_path} hold more than one value "
             f"of {field_name!r} (the first at {x:g}, {y:g}: {lowest[conflicting[0]]:g} "
-            f"and {highest[conflicting[0]]:g}). tin_interpolation refuses rather than "
+            f"and {highest[conflicting[0]]:g}). {operation} refuses rather than "
             "choose between them. A location is its x and y here; a z coordinate is "
             "not read. Aggregate them first, and say how."
         )

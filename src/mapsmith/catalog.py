@@ -3887,6 +3887,68 @@ OPERATIONS: list[dict[str, Any]] = [
                                                                           'field_name': 'level_m',
                                                                           'cell_size': 25.0,
                                                                           'max_triangle_edge_length': 2000.0}}}}]},
+    {   'name': 'natural_neighbour_interpolation',
+        'status': 'available',
+        'tool': None,
+        'workload': 'raster',
+        'category': 'raster',
+        "produces": "dataset:raster",
+        'applicability': {'inputs': ['vector'], 'requires_projected_crs': True, 'dataset_inputs': 1, 'geometry': ['point']},
+        'summary': 'True Sibson natural-neighbour surface from a point layer, exact at samples '
+                   'and nodata outside their convex hull; the field is REQUIRED. Requires SAGA '
+                   'with saga_cmd on PATH or bundled with QGIS',
+        "phrasings": "natural neighbour interpolation; Sibson weights from nearby measurements; a smooth surface that honours the gauges without inventing values beyond them; interpolate local measurements without choosing a distance power; rainfall surface only inside the station hull",
+        "distinguishes": "Uses Sibson's area-stolen weights, so an asymmetric square gives the same centre value whichever diagonal the triangulation takes. Not idw_interpolation, which fills the rectangle and depends on an exponent; not tin_interpolation, which reads a plane off each triangle and can therefore depend on that diagonal; not voronoi_polygons, which creates territories rather than a continuous surface. Whitebox's method of the same name is NOT used: version 2.0.6 falls back to barycentric values inside triangles.",
+        'description': 'Build a continuous GeoTIFF from scattered point measurements using true '
+                       'Sibson natural-neighbour interpolation, computed by SAGA in a separate '
+                       'process with no extrapolation. Values on the samples are honoured and a '
+                       'plane is reproduced at cell centres; cells outside the convex hull are '
+                       'NaN. The grid is anchored at the points\' north-west extent with the '
+                       'required cell_size in their projected CRS units, fixed by an internal '
+                       'template because SAGA may otherwise move the requested bounds. Each part '
+                       'of a MultiPoint inherits its row value; an identical repeated location '
+                       'adds nothing and is recorded. Refused rather than answered: a missing, '
+                       'geographic or otherwise non-projected CRS; a missing, blank, non-numeric, '
+                       'boolean, null or non-finite field; missing, empty or non-point geometry; '
+                       'fewer than three distinct non-collinear locations; conflicting values at '
+                       'one location; a non-positive or non-finite cell size; excessive points, '
+                       'coordinates or grid cells; a value range containing SAGA nodata -99999; '
+                       'and pre-existing GDAL sidecars. Missing SAGA, a non-zero process result, '
+                       'a missing output, an empty raster or a changed grid/CRS is an error, never '
+                       'a silent TIN or Whitebox fallback.',
+        'parameters': [
+                          {   'name': 'points_path',
+                              'type': 'str',
+                              'required': True,
+                              'description': 'Input point layer, with a projected CRS'},
+                          {   'name': 'output_path',
+                              'type': 'str',
+                              'required': True,
+                              'description': 'Output GeoTIFF path'},
+                          {   'name': 'field_name',
+                              'type': 'str',
+                              'required': True,
+                              'description': 'Numeric attribute to interpolate; required to prevent FID substitution'},
+                          {   'name': 'cell_size',
+                              'type': 'float',
+                              'required': True,
+                              'description': "Output cell size, in the layer's CRS units"}],
+        'examples': [   {   'goal': 'Sibson natural-neighbour surface from station measurements, '
+                                    'without extrapolating outside their hull',
+                            'call': {   'tool': 'run_operation',
+                                        'arguments': {   'operation': 'natural_neighbour_interpolation',
+                                                         'arguments': {   'points_path': 'stations.gpkg',
+                                                                          'output_path': 'rainfall_sibson.tif',
+                                                                          'field_name': 'mm_year',
+                                                                          'cell_size': 100.0}}}},
+                        {   'goal': 'Groundwater surface that honours the wells and leaves the '
+                                    'unsampled outside area blank',
+                            'call': {   'tool': 'run_operation',
+                                        'arguments': {   'operation': 'natural_neighbour_interpolation',
+                                                         'arguments': {   'points_path': 'wells.parquet',
+                                                                          'output_path': 'water_table_sibson.tif',
+                                                                          'field_name': 'level_m',
+                                                                          'cell_size': 25.0}}}}]},
     {   'name': 'voronoi_polygons',
         'status': 'available',
         'tool': None,
@@ -5469,6 +5531,7 @@ PARAMETER_CONTRACTS: dict[tuple[str, str], dict[str, Any]] = {
     ("extract_streams", "threshold"): {"exclusive_minimum": 0},
     ("idw_interpolation", "cell_size"): {"exclusive_minimum": 0},
     ("tin_interpolation", "cell_size"): {"exclusive_minimum": 0},
+    ("natural_neighbour_interpolation", "cell_size"): {"exclusive_minimum": 0},
     ("tin_interpolation", "max_triangle_edge_length"): {"exclusive_minimum": 0},
     ("viewshed", "station_height"): {"minimum": 0},
     ("smooth_rates", "per"): {"exclusive_minimum": 0},

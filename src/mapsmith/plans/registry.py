@@ -422,6 +422,12 @@ def _tin_interpolation() -> Callable[..., dict[str, Any]]:
     return interpolation.tin_interpolation
 
 
+def _natural_neighbour_interpolation() -> Callable[..., dict[str, Any]]:
+    from ..engines import saga
+
+    return saga.natural_neighbour_interpolation
+
+
 def _voronoi_polygons() -> Callable[..., dict[str, Any]]:
     from ..engines import vector
 
@@ -915,6 +921,14 @@ BINDINGS: dict[str, Binding] = {
         ("points_path",),
         "output_path",
         "raster",
+        ("same_as", "points_path"),
+        "raster",
+    ),
+    "natural_neighbour_interpolation": Binding(
+        _natural_neighbour_interpolation,
+        ("points_path",),
+        "output_path",
+        "saga",
         ("same_as", "points_path"),
         "raster",
     ),

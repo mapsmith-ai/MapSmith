@@ -6,6 +6,10 @@ All notable changes to MapSmith are documented here, in the format of
 
 ## [Unreleased]
 
+### Added
+
+- **`natural_neighbour_interpolation`: true Sibson surfaces through SAGA.** The operation is available through `run_operation` and typed plans, with a required numeric field, projected point CRS, an exact internal grid template, no extrapolation and a verified GeoTIFF with NaN nodata. SAGA runs in a bounded subprocess with an allowlisted, scratch-confined environment; no Whitebox fallback is used because Whitebox 2.0.6 returns barycentric/TIN values inside triangles rather than Sibson values.
+
 ### Fixed
 
 - Plan validation now accepts `table` as the declared kind of a vector dataset

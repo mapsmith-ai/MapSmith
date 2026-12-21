@@ -636,6 +636,16 @@ def _resolve_operation(
             )
         )
         return None
+    if binding.engine_flag == "saga" and not dispatch.available_engines().get("saga"):
+        errors.append(
+            Issue(
+                code="ENGINE_NOT_AVAILABLE",
+                step_id=step.id,
+                message="natural_neighbour_interpolation needs SAGA with saga_cmd "
+                "installed and discoverable, either on PATH or bundled with QGIS",
+            )
+        )
+        return entry, binding
     if binding.engine_flag == "qgis" and not dispatch.available_engines().get("qgis"):
         errors.append(
             Issue(

@@ -84,6 +84,7 @@ def available_engines() -> dict[str, bool]:
     from .. import stacks
 
     status["qgis"] = stacks.installed()["opensource"]["qgis"]
+    status["saga"] = bool(stacks._saga_cmd())
     return status
 
 

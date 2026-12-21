@@ -103,6 +103,8 @@ def test_the_projected_crs_requirement_matches_the_engines_that_refuse():
         # Which samples form a triangle is decided by distances: in degrees the
         # triangulation itself is a different one.
         "tin_interpolation",
+        # Sibson's neighbours and weights are decided by distances too.
+        "natural_neighbour_interpolation",
         # Buffer distance is in the input CRS's units, never degrees-as-metres.
         "qgis_processing",
     }
