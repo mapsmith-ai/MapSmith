@@ -464,6 +464,15 @@ unbounded from 0.3.0 to 0.12.2. Both interpolators also refuse a layer with
 more coordinates than `MAPSMITH_MAX_SAMPLES`, counted before the coordinates
 are read out of the geometries: one row can hold a MultiPoint of millions.
 
+`rbf_interpolation` solves dense exact-Gaussian systems, whose local matrix is
+quadratic in the neighbour count and whose solve work is cubic. Two more operator
+settings bound that work before Whitebox is called: **`MAPSMITH_MAX_RBF_NEIGHBOURS`**
+(default 1 000) limits the local dimension and **`MAPSMITH_MAX_RBF_SOLVE_WORK`**
+(default 100 000 000 000) limits cells × neighbours³. A positive radius is priced
+conservatively as though every sample could be selected, not merely the effective
+minimum. These are resource bounds, not a guarantee of numerical conditioning;
+nonfinite outputs are refused.
+
 `tin_interpolation` triangulates, and a triangulation has worst cases that the
 count of points does not show. It refuses above
 **`MAPSMITH_MAX_TRIANGULATION_POINTS`** (default 20 000), and the default is

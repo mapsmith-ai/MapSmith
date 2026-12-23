@@ -1549,6 +1549,9 @@ def _spec_fixtures(tmp_path):
         "idw_interpolation": lambda: whitebox_engine.idw_interpolation(
             str(quad), out("idw.tif"), field_name="v", cell_size=10.0
         ),
+        "rbf_interpolation": lambda: whitebox_engine.rbf_interpolation(
+            str(quad), out("rbf.tif"), field_name="v", cell_size=10.0, weight=0.5
+        ),
         "tin_interpolation": lambda: interpolation.tin_interpolation(
             str(quad), out("tin.tif"), field_name="v", cell_size=10.0
         ),

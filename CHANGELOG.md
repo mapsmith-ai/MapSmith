@@ -8,6 +8,8 @@ All notable changes to MapSmith are documented here, in the format of
 
 ### Added
 
+- **`rbf_interpolation`: exact Gaussian radial-basis surfaces.** The operation uses Whitebox's exact solver (`approximate_mode=False`) with a required positive finite shape weight, a required numeric field, a projected point CRS and a verified grid. It runs through `run_operation` and typed plans, normalizes the executed input to distinct points and refuses input/output collisions with the nodata sentinel instead of returning a masked surface as verified. No approximate estimator, alternate basis or polynomial term is exposed.
+
 - **`natural_neighbour_interpolation`: true Sibson surfaces through SAGA.** The operation is available through `run_operation` and typed plans, with a required numeric field, projected point CRS, an exact internal grid template, no extrapolation and a verified GeoTIFF with NaN nodata. SAGA runs in a bounded subprocess with an allowlisted, scratch-confined environment; no Whitebox fallback is used because Whitebox 2.0.6 returns barycentric/TIN values inside triangles rather than Sibson values.
 
 ### Fixed

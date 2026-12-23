@@ -23,6 +23,7 @@ from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from typing import Any
 
+import geopandas as gpd
 import numpy as np
 import shapely
 from pyproj import CRS
@@ -335,6 +336,7 @@ def _raster_checks(
     *,
     expect_epsg: int,
     expect_shape: tuple[int, int],
+    expect_transform: Any | None = None,
     value_range: tuple[float, float] | None = None,
     counts: dict[str, int] | None = None,
 ) -> list[verify.Check]:
@@ -366,6 +368,7 @@ def _raster_checks(
     with rasterio.Env(GDAL_PAM_ENABLED="NO"), rasterio.open(output_path) as out:
         crs = CRS.from_user_input(out.crs) if out.crs else None
         shape = (out.height, out.width)
+        found_transform = out.transform
         band = out.read(1, masked=True)
     found_epsg = crs.to_epsg() if crs is not None else None
     if found_epsg:
@@ -387,8 +390,14 @@ def _raster_checks(
     checks.append(
         verify.Check(
             "shape_preserved",
-            shape == expect_shape,
-            f"expected {expect_shape}, got {shape}",
+            shape == expect_shape
+            and (expect_transform is None or found_transform == expect_transform),
+            f"expected {expect_shape}, got {shape}"
+            + (
+                f" at {tuple(expect_transform)[:6]}, got {tuple(found_transform)[:6]}"
+                if expect_transform is not None
+                else ""
+            ),
         )
     )
     # One copy, of the valid cells only: on a grid at the operator's limit every
@@ -400,7 +409,7 @@ def _raster_checks(
     valid = np.ma.compressed(band)
     del band
     if valid.dtype.kind == "f":
-        valid = valid[~np.isnan(valid)]
+        valid = valid[np.isfinite(valid)]
     if counts is not None:
         counts["valid"], counts["total"] = int(valid.size), total
     checks.append(
@@ -1512,6 +1521,250 @@ def idw_interpolation(
         "shape": [meta.rows, meta.columns],
         "provenance": str(manifest),
         "verified": True,
+    }
+
+
+def rbf_interpolation(
+    points_path: str,
+    output_path: str,
+    field_name: str,
+    cell_size: float,
+    weight: float,
+    radius: float = 0.0,
+    min_points: int = 16,
+) -> dict[str, Any]:
+    """Exact Gaussian radial-basis interpolation from validated point samples."""
+    interpolation._refuse_sidecars(output_path)
+    if isinstance(cell_size, bool) or not (cell_size > 0 and math.isfinite(cell_size)):
+        raise ValueError(f"cell_size must be positive and finite, got {cell_size}")
+    if isinstance(weight, bool) or not (weight > 0 and math.isfinite(weight)):
+        raise ValueError(f"weight must be positive and finite, got {weight}")
+    if isinstance(radius, bool) or not (radius >= 0 and math.isfinite(radius)):
+        raise ValueError(f"radius must be zero or a positive finite distance, got {radius}")
+    if isinstance(min_points, bool) or not isinstance(min_points, int) or min_points < 0:
+        raise ValueError(f"min_points must be a non-negative integer, got {min_points}")
+    if not field_name or not str(field_name).strip():
+        raise ValueError("field_name is required: name the attribute to interpolate.")
+    layer = readers.read_vector(points_path)
+    if layer.crs is None:
+        raise ValueError(
+            readers.no_crs_message(
+                layer,
+                f"{points_path} declares no CRS, so RBF distances and cell size mean nothing.",
+            )
+        )
+    crs = layer.crs
+    if crs.is_geographic:
+        raise ValueError(
+            "rbf_interpolation on a geographic CRS would solve distances in degrees. "
+            "Reproject to a projected CRS first."
+        )
+    if not crs.is_projected:
+        raise ValueError(
+            f"rbf_interpolation needs a projected CRS, and {points_path} is in "
+            f"{verify.crs_label(crs)}, which is neither projected nor geographic."
+        )
+    values, _cells = interpolation.sample_values(
+        layer, field_name, points_path, cell_size, "rbf_interpolation"
+    )
+    coordinates, owner = shapely.get_coordinates(layer.geometry.values, return_index=True)
+    distinct, heights = interpolation._distinct_samples(
+        coordinates,
+        values[owner],
+        points_path,
+        field_name,
+        "rbf_interpolation",
+    )
+    if np.any(np.abs(heights - (-32768.0)) <= 1.0):
+        raise ValueError(
+            "rbf_interpolation refuses measurements within 1.0 of Whitebox nodata "
+            "-32768, because they could be masked as empty cells"
+        )
+    effective_min_points = min(max(min_points, 3), len(distinct))
+    limits.refuse_too_much_search(
+        _cells,
+        len(distinct),
+        cell_size,
+        radius,
+        effective_min_points,
+        "rbf_interpolation",
+        coincident=1,
+    )
+    limits.refuse_too_large_rbf_system(
+        _cells,
+        len(distinct),
+        effective_min_points,
+        radius,
+        "rbf_interpolation",
+    )
+    samples = gpd.GeoDataFrame(
+        {field_name: heights}, geometry=shapely.points(distinct), crs=crs
+    )
+    pre = verify.verify_loaded_inputs("rbf_interpolation", points_path=layer)
+    record = ProvenanceRecord(
+        operation="rbf_interpolation",
+        parameters={
+            "field_name": field_name,
+            "cell_size": cell_size,
+            "weight": weight,
+            "radius": radius,
+            "min_points": min_points,
+            "effective_min_points": effective_min_points,
+            "func_type": "gaussian",
+            "poly_order": "none",
+            "approximate_mode": False,
+            "use_z": False,
+            "base_raster": None,
+        },
+        inputs=[InputRecord.from_path(points_path, crs=verify.crs_label(crs))],
+        engine=_engine_info(),
+    )
+    record.crs_decisions = {
+        "analysis_crs": verify.crs_label(crs),
+        "reason": "the exact Gaussian system is solved in the point layer's projected "
+        "CRS; cell size, shape, radius and distances use that CRS's linear unit",
+    }
+    repeated = len(coordinates) - len(distinct)
+    if repeated:
+        record.notes.append(
+            f"{repeated} identical point(s) repeat a location and were removed before "
+            "the exact system solve"
+        )
+    multipart = int((layer.geometry.geom_type == "MultiPoint").sum())
+    if multipart:
+        record.notes.append(
+            f"{multipart} row(s) are MultiPoint: each part inherits the row's value"
+        )
+    record.notes.append(
+        f"{len(layer)} input row(s) were normalized to {len(samples)} distinct Point "
+        "samples in a temporary GeoPackage; the original file and digest are unchanged"
+    )
+    if radius > 0:
+        record.notes.append(
+            "radius is not a hard cutoff: Whitebox adds nearest neighbours when fewer "
+            "than the effective minimum are within it"
+        )
+    counts: dict[str, int] = {}
+    root = workspace.root()
+    with tempfile.TemporaryDirectory(
+        prefix="mapsmith-rbf-", dir=str(root) if root else None
+    ) as workdir:
+        source = Path(workdir) / "samples.gpkg"
+        wb = _require()
+        wbe = wb.WbEnvironment()
+        wbe.verbose = False
+        with verify.audit_on_failure(record, output_path, pre):
+            samples.to_file(source, driver="GPKG", layer="samples")
+            points = wbe.read_vector(str(source))
+            result = wbe.raster.general.radial_basis_function_interpolation(
+                points=points,
+                field_name=field_name,
+                use_z=False,
+                radius=radius,
+                min_points=min_points,
+                cell_size=cell_size,
+                base_raster=None,
+                func_type="gaussian",
+                poly_order="none",
+                weight=weight,
+                approximate_mode=False,
+            )
+            wbe.write_raster(result, str(output_path))
+            import rasterio
+            from rasterio.transform import from_origin
+
+            west, south = (float(value) for value in distinct.min(axis=0))
+            east, north = (float(value) for value in distinct.max(axis=0))
+            expected_columns = max(
+                1, math.ceil((east - west) / cell_size - interpolation._GRID_EPSILON)
+            )
+            expected_rows = max(
+                1, math.ceil((north - south) / cell_size - interpolation._GRID_EPSILON)
+            )
+            expected_transform = from_origin(west, north, cell_size, cell_size)
+            with rasterio.Env(GDAL_PAM_ENABLED="NO"), rasterio.open(output_path) as written:
+                found_crs = written.crs
+                found_transform = written.transform
+                raw = written.read(1, masked=False)
+                masked = written.read(1, masked=True)
+            if found_crs is None:
+                with rasterio.open(output_path, "r+") as written:
+                    written.crs = crs.to_wkt()
+                found_crs = crs
+                record.notes.append(
+                    "Whitebox returned no CRS; the input CRS was restored explicitly"
+                )
+            hull = shapely.MultiPoint(distinct).convex_hull
+            row, column = np.indices(raw.shape)
+            xs = found_transform.c + (column + 0.5) * found_transform.a
+            ys = found_transform.f + (row + 0.5) * found_transform.e
+            inside = shapely.contains_xy(hull, xs, ys)
+            collision = inside & np.isfinite(raw) & (np.abs(raw - (-32768.0)) <= 1.0)
+            outside = ~shapely.intersects_xy(hull, xs, ys)
+            outside_with_values = outside & ~np.ma.getmaskarray(masked)
+            checks = _raster_checks(
+                wbe,
+                output_path,
+                expect_epsg=0,
+                expect_shape=(expected_rows, expected_columns),
+                expect_transform=expected_transform,
+                value_range=None,
+                counts=counts,
+            )
+            checks.append(
+                verify.Check(
+                    "crs_matches",
+                    found_crs is not None and verify.same_crs(found_crs, crs),
+                    f"expected {verify.crs_label(crs)}, got {verify.crs_label(found_crs)}",
+                )
+            )
+            checks.append(
+                verify.Check(
+                    "x-mapsmith:no_extrapolation",
+                    not outside_with_values.any(),
+                    f"{int(outside_with_values.sum())} cells outside the point hull hold values",
+                )
+            )
+            nonfinite = ~np.isfinite(raw)
+            checks.append(
+                verify.Check(
+                    "x-mapsmith:values_finite",
+                    not nonfinite.any(),
+                    f"{int(nonfinite.sum())} raw cells are NaN or infinite",
+                    hint="an exact RBF system can be ill-conditioned; no nonfinite "
+                    "output is certified as a measurement",
+                )
+            )
+            checks.append(
+                verify.Check(
+                    "x-mapsmith:nodata_collision",
+                    not collision.any(),
+                    f"{int(collision.sum())} cells strictly inside the hull are within "
+                    "1.0 of Whitebox nodata -32768",
+                    hint="RBF can overshoot the input range; transform the values or "
+                    "choose another shape/neighbourhood rather than let GDAL mask them",
+                )
+            )
+    manifest, extras = verify.audited(
+        record,
+        output_path,
+        operation="rbf_interpolation",
+        preconditions=pre,
+        checks_fn=lambda: checks,
+        repair=False,
+    )
+    return {
+        "output": str(output_path),
+        "field_name": field_name,
+        "cell_size": cell_size,
+        "weight": weight,
+        "shape": [expected_rows, expected_columns],
+        "valid_cells": counts["valid"],
+        "total_cells": counts["total"],
+        "engine_used": "whitebox",
+        "provenance": manifest,
+        "verified": True,
+        **extras,
     }
 
 

@@ -140,6 +140,7 @@ _WRITE_UNREACHABLE = {
     "focal_statistics",
     "hillshade",
     "idw_interpolation",
+    "rbf_interpolation",
     "run_sql",
     "slope",
     "viewshed",

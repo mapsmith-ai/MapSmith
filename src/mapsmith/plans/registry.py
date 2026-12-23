@@ -416,6 +416,12 @@ def _idw_interpolation() -> Callable[..., dict[str, Any]]:
     return whitebox_engine.idw_interpolation
 
 
+def _rbf_interpolation() -> Callable[..., dict[str, Any]]:
+    from ..engines import whitebox_engine
+
+    return whitebox_engine.rbf_interpolation
+
+
 def _tin_interpolation() -> Callable[..., dict[str, Any]]:
     from ..engines import interpolation
 
@@ -910,6 +916,14 @@ BINDINGS: dict[str, Binding] = {
     ),
     "idw_interpolation": Binding(
         _idw_interpolation,
+        ("points_path",),
+        "output_path",
+        "whitebox",
+        ("same_as", "points_path"),
+        "raster",
+    ),
+    "rbf_interpolation": Binding(
+        _rbf_interpolation,
         ("points_path",),
         "output_path",
         "whitebox",

@@ -133,6 +133,9 @@ def _rows():
         ("idw_interpolation", "points_path", {"point"},
          lambda lyr, L, r, out: (_whitebox(), whitebox_engine.idw_interpolation(
              lyr, out, field_name="v", cell_size=10.0))),
+        ("rbf_interpolation", "points_path", {"point"},
+         lambda lyr, L, r, out: (_whitebox(), whitebox_engine.rbf_interpolation(
+             lyr, out, field_name="v", cell_size=10.0, weight=0.5))),
         ("tin_interpolation", "points_path", {"point"},
          lambda lyr, L, r, out: interpolation.tin_interpolation(
              lyr, out, field_name="v", cell_size=10.0)),

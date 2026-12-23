@@ -21,8 +21,8 @@ catalogue is written: *"the coastline is 400 000 nodes and the browser dies"*, n
 
 | what the caller declares | candidates left | ranked, found@3 | **in what comes back** |
 |---|---|---|---|
-| nothing — words alone | 84 | 47% | 47% |
-| the input kind | 56 | 51% | 52% |
+| nothing — words alone | 85 | 47% | 47% |
+| the input kind | 57 | 49% | 50% |
 | + what it should produce | 34 | 61% | 67% |
 | + how many datasets | 19 | 65% | 89% |
 | **+ what geometry it holds** | **16** | **74%** | **99%** |

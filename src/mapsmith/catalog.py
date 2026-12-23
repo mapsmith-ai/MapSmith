@@ -3949,6 +3949,86 @@ OPERATIONS: list[dict[str, Any]] = [
                                                                           'output_path': 'water_table_sibson.tif',
                                                                           'field_name': 'level_m',
                                                                           'cell_size': 25.0}}}}]},
+    {   'name': 'rbf_interpolation',
+        'status': 'available',
+        'tool': None,
+        'workload': 'raster',
+        'category': 'raster',
+        "produces": "dataset:raster",
+        'applicability': {'inputs': ['vector'], 'requires_projected_crs': True, 'dataset_inputs': 1, 'geometry': ['point']},
+        'summary': 'Exact Gaussian radial-basis-function surface from point measurements; numeric '
+                   'field, cell size and positive shape weight are REQUIRED. No approximation. '
+                   'Requires the [whitebox] extra',
+        "phrasings": "exact Gaussian RBF surface; radial basis interpolation with a chosen shape parameter; smooth scattered measurements with a kernel; solve a Gaussian surface through the sample points; interpolate station values with an exact kernel system",
+        "distinguishes": "Solves an exact Gaussian RBF system, not Whitebox's approximate normalized-similarity average. Not idw_interpolation, which uses inverse-distance weights; not tin_interpolation or natural_neighbour_interpolation, which are triangulation-based and do not overshoot; not voronoi_polygons, which returns territories. The Gaussian surface may overshoot its samples and has no polynomial terms. Dense local systems can be ill-conditioned; nonfinite outputs are refused. radius is not a hard cutoff because Whitebox fills with nearest neighbours when too few are inside it.",
+        'description': 'Build a GeoTIFF by solving an exact Gaussian radial-basis-function system '
+                       'from scattered point measurements. The required weight is the positive '
+                       'finite Gaussian shape parameter; cell_size and optional radius use the '
+                       "projected point CRS's units. min_points is a non-negative integer and the "
+                       'effective MINIMUM neighbour count is min(max(min_points,3), distinct samples), '
+                       'recorded in the manifest. The grid is anchored at the points\' north-west '
+                       'extent and read at cell centres. Outside-hull cells are nodata; hull-edge '
+                       'cells are not certified because Whitebox can leave them nodata. RBF may '
+                       'overshoot the input range and this pure-kernel form does NOT promise to '
+                       'reproduce constants or planes. No approximate mode, other basis, polynomial '
+                       'term, use_z or base raster is exposed in this increment. Refused rather '
+                       'than answered: a missing, geographic or non-projected CRS; a missing, blank, '
+                       'text, Boolean, null or non-finite field; missing, empty or non-point '
+                       'geometry; fewer than three non-collinear distinct locations; conflicting '
+                       'duplicates; invalid cell size, weight, radius or min_points; excessive grid/'
+                       'search work; and input or raw strictly-inside-hull values within 1.0 of '
+                       'Whitebox nodata -32768, including RBF overshoot. Identical duplicates are '
+                       'removed before the solve and every MultiPoint part inherits its row value. '
+                       'A missing engine, wrong shape/CRS, nonfinite or empty result and a nodata '
+                       'collision are errors with the manifest preserved.',
+        'parameters': [
+                          {   'name': 'points_path',
+                              'type': 'str',
+                              'required': True,
+                              'description': 'Input point layer, with a projected CRS'},
+                          {   'name': 'output_path',
+                              'type': 'str',
+                              'required': True,
+                              'description': 'Output GeoTIFF path'},
+                          {   'name': 'field_name',
+                              'type': 'str',
+                              'required': True,
+                              'description': 'Numeric attribute to interpolate; required to prevent FID substitution'},
+                          {   'name': 'cell_size',
+                              'type': 'float',
+                              'required': True,
+                              'description': "Positive output cell size in the layer's CRS units"},
+                          {   'name': 'weight',
+                              'type': 'float',
+                              'required': True,
+                              'description': 'Positive finite Gaussian shape parameter; no universal default'},
+                          {   'name': 'radius',
+                              'type': 'float',
+                              'required': False,
+                              'description': 'Search radius in CRS units (default 0); NOT a hard cutoff'},
+                          {   'name': 'min_points',
+                              'type': 'int',
+                              'required': False,
+                              'description': 'Requested minimum neighbours per cell (default 16; effective minimum is clamped and recorded; a radius may use more)'}],
+        'examples': [   {   'goal': 'Exact Gaussian RBF surface from station measurements with a '
+                                    'known kernel shape',
+                            'call': {   'tool': 'run_operation',
+                                        'arguments': {   'operation': 'rbf_interpolation',
+                                                         'arguments': {   'points_path': 'stations.gpkg',
+                                                                          'output_path': 'gaussian_surface.tif',
+                                                                          'field_name': 'measurement',
+                                                                          'cell_size': 25.0,
+                                                                          'weight': 0.5}}}},
+                        {   'goal': 'Smooth groundwater kernel surface from wells without using '
+                                    'Whitebox approximate mode',
+                            'call': {   'tool': 'run_operation',
+                                        'arguments': {   'operation': 'rbf_interpolation',
+                                                         'arguments': {   'points_path': 'wells.parquet',
+                                                                          'output_path': 'wells_rbf.tif',
+                                                                          'field_name': 'level_m',
+                                                                          'cell_size': 10.0,
+                                                                          'weight': 0.1,
+                                                                          'min_points': 12}}}}]},
     {   'name': 'voronoi_polygons',
         'status': 'available',
         'tool': None,
@@ -5530,6 +5610,10 @@ PARAMETER_CONTRACTS: dict[tuple[str, str], dict[str, Any]] = {
     ("hillshade", "altitude"): {"minimum": 0, "maximum": 90},
     ("extract_streams", "threshold"): {"exclusive_minimum": 0},
     ("idw_interpolation", "cell_size"): {"exclusive_minimum": 0},
+    ("rbf_interpolation", "cell_size"): {"exclusive_minimum": 0},
+    ("rbf_interpolation", "weight"): {"exclusive_minimum": 0},
+    ("rbf_interpolation", "radius"): {"minimum": 0},
+    ("rbf_interpolation", "min_points"): {"minimum": 0},
     ("tin_interpolation", "cell_size"): {"exclusive_minimum": 0},
     ("natural_neighbour_interpolation", "cell_size"): {"exclusive_minimum": 0},
     ("tin_interpolation", "max_triangle_edge_length"): {"exclusive_minimum": 0},

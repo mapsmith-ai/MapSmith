@@ -82,6 +82,49 @@ def max_triangulation_points() -> int:
     )
 
 
+MAX_RBF_NEIGHBOURS_ENV = "MAPSMITH_MAX_RBF_NEIGHBOURS"
+DEFAULT_MAX_RBF_NEIGHBOURS = 1_000
+MAX_RBF_SOLVE_WORK_ENV = "MAPSMITH_MAX_RBF_SOLVE_WORK"
+DEFAULT_MAX_RBF_SOLVE_WORK = 100_000_000_000
+
+
+def max_rbf_neighbours() -> int:
+    return _whole_number_setting(MAX_RBF_NEIGHBOURS_ENV, DEFAULT_MAX_RBF_NEIGHBOURS)
+
+
+def max_rbf_solve_work() -> int:
+    return _whole_number_setting(MAX_RBF_SOLVE_WORK_ENV, DEFAULT_MAX_RBF_SOLVE_WORK)
+
+
+def refuse_too_large_rbf_system(
+    cells: int,
+    points: int,
+    min_points: int,
+    radius: float,
+    operation: str,
+) -> None:
+    """Bound a dense exact-RBF solve, including radius-selected neighbours."""
+    local = points if radius > 0 else min(max(min_points, 3), points)
+    neighbour_cap = max_rbf_neighbours()
+    matrix_bytes = local * local * 8
+    if local > neighbour_cap:
+        raise ValueError(
+            f"{operation} can build a {local}x{local} kernel "
+            f"({math.ceil(matrix_bytes / 1e6):,} MB before solver temporaries), over "
+            f"this server's limit of {neighbour_cap:,} neighbours. Use fewer local "
+            f"samples, or ask the operator to raise {MAX_RBF_NEIGHBOURS_ENV}."
+        )
+    work = cells * local**3
+    work_cap = max_rbf_solve_work()
+    if work > work_cap:
+        raise ValueError(
+            f"{operation} would solve about {work:,} dense-kernel work units over "
+            f"{cells:,} cells at {local} neighbours, over this server's limit of "
+            f"{work_cap:,}. Use a larger cell size or fewer local samples, or ask "
+            f"the operator to raise {MAX_RBF_SOLVE_WORK_ENV}."
+        )
+
+
 MAX_INPUT_MEMORY_ENV = "MAPSMITH_MAX_INPUT_MEMORY"
 
 #: Bytes of memory one read of a vector input may be estimated to take, however
