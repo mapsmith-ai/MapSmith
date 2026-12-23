@@ -1,8 +1,10 @@
 """A CRS definition may not name a file or a host (`crs_policy`, 2026-10-23)."""
 from __future__ import annotations
 
+import ast
 import json
 from contextlib import closing
+from pathlib import Path
 
 import pytest
 
@@ -37,6 +39,66 @@ HONEST = [
     ),
     "+init=epsg:4326",
 ]
+
+
+SOURCE_ROOT = Path(__file__).parents[1] / "src" / "mapsmith"
+
+
+def _dynamic_proj_text_constructors() -> list[tuple[str, int, str, int]]:
+    """Textual PROJ constructors and the policy call that precedes each one."""
+    found = []
+    for path in sorted(SOURCE_ROOT.rglob("*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for function in ast.walk(tree):
+            if not isinstance(function, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                continue
+            policy_lines = [
+                node.lineno
+                for node in ast.walk(function)
+                if isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Attribute)
+                and node.func.attr == "parse"
+                and isinstance(node.func.value, ast.Name)
+                and node.func.value.id == "crs_policy"
+            ]
+            for node in ast.walk(function):
+                if (
+                    not isinstance(node, ast.Call)
+                    or not isinstance(node.func, ast.Attribute)
+                    or node.func.attr not in {"from_user_input", "from_json", "from_wkt"}
+                    or not isinstance(node.func.value, ast.Name)
+                    or node.func.value.id != "CRS"
+                    or all(isinstance(argument, ast.Constant) for argument in node.args)
+                ):
+                    continue
+                relative = str(path.relative_to(SOURCE_ROOT))
+                central = relative == "crs_policy.py" and function.name == "parse"
+                policy_line = -1 if central else max(
+                    (line for line in policy_lines if line < node.lineno),
+                    default=0,
+                )
+                found.append((relative, node.lineno, function.name, policy_line))
+    return found
+
+
+def test_every_dynamic_proj_text_constructor_is_policy_gated():
+    constructors = _dynamic_proj_text_constructors()
+    assert any(
+        path == "crs_policy.py" and function == "parse" and policy_line == -1
+        for path, _line, function, policy_line in constructors
+    ), "the AST guard no longer finds the central PROJ constructor"
+    violations = [
+        f"{path}:{line} {function}"
+        for path, line, function, policy_line in constructors
+        if policy_line == 0
+    ]
+    assert not violations, "dynamic PROJ constructors without an earlier crs_policy.parse: " + ", ".join(violations)
+
+
+def test_verify_as_crs_applies_the_crs_policy():
+    from mapsmith import verify
+
+    assert verify.as_crs(HOSTILE[0]) is None
 
 
 @pytest.mark.parametrize("text", HOSTILE)

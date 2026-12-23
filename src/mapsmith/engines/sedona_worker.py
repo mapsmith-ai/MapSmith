@@ -21,7 +21,7 @@ import traceback
 from pathlib import Path
 from typing import Any
 
-from .. import limits, verify
+from .. import crs_policy, limits, verify
 
 
 class WriteRefused(ValueError):
@@ -44,7 +44,6 @@ def _restore_crs_declaration(output_path: str, crs: str) -> None:
     if crs == verify.UNKNOWN_CRS or not output_path.lower().endswith(".parquet"):
         return
     import pyarrow.parquet as pq
-    from pyproj import CRS
 
     reader = pq.ParquetFile(output_path)
     metadata = dict(reader.schema_arrow.metadata or {})
@@ -54,7 +53,7 @@ def _restore_crs_declaration(output_path: str, crs: str) -> None:
     if column is None or "crs" in column:
         reader.close()
         return
-    column["crs"] = CRS.from_user_input(crs).to_json_dict()
+    column["crs"] = crs_policy.parse(crs).to_json_dict()
     metadata[b"geo"] = json.dumps(geo).encode()
     descriptor, temporary = tempfile.mkstemp(
         dir=Path(output_path).parent, prefix=f".{Path(output_path).name}.", suffix=".tmp"

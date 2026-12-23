@@ -16,7 +16,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
-from . import readers
+from . import crs_policy, readers
 
 
 class VerificationError(RuntimeError):
@@ -100,7 +100,7 @@ def as_crs(value: Any) -> Any | None:
     if isinstance(value, CRS):
         return value
     with suppress(Exception):
-        return CRS.from_user_input(value)
+        return crs_policy.parse(value)
     return None
 
 
@@ -212,11 +212,10 @@ def _probe_geoparquet_crs(path: str) -> str:
         return UNKNOWN_CRS
     else:
         crs = spec["crs"]
-    from pyproj import CRS
     from pyproj.exceptions import CRSError
 
     try:
-        return crs_label(CRS.from_user_input(crs))
+        return crs_label(crs_policy.parse(crs))
     except (CRSError, ValueError):
         # A `geo` key stating a CRS PROJ cannot read is not a CRS we know.
         return UNKNOWN_CRS

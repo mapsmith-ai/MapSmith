@@ -139,7 +139,7 @@ def native_crs(path: str, declaration: str) -> tuple[CRS | None, str | None]:
         return CRS.from_user_input("OGC:CRS84"), None
     if text.startswith("{"):
         try:
-            return _admitted(CRS.from_json(text))
+            return _admitted(crs_policy.parse(text))
         except (CRSError, ValueError) as exc:
             return None, (
                 "the file carries an inline PROJJSON coordinate system that PROJ "
@@ -158,7 +158,7 @@ def native_crs(path: str, declaration: str) -> tuple[CRS | None, str | None]:
                 "is internally inconsistent and needs rewriting at the source."
             )
         try:
-            return _admitted(CRS.from_json(document.decode()))
+            return _admitted(crs_policy.parse(document.decode()))
         except (CRSError, ValueError, UnicodeDecodeError) as exc:
             return None, (
                 f"the file's '{key}' metadata entry is not a coordinate system PROJ "
@@ -178,7 +178,7 @@ def native_crs(path: str, declaration: str) -> tuple[CRS | None, str | None]:
     if why := crs_policy.reason_to_refuse_text(text):
         return None, f"the file's coordinate system is refused: {why}."
     try:
-        return _admitted(CRS.from_user_input(text))
+        return _admitted(crs_policy.parse(text))
     except (CRSError, ValueError) as exc:
         return None, (
             f"the file declares its coordinate system as '{text}', which PROJ does "

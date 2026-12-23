@@ -28,7 +28,7 @@ import numpy as np
 import shapely
 from pyproj import CRS
 
-from .. import grid, limits, readers, verify, workspace
+from .. import crs_policy, grid, limits, readers, verify, workspace
 from ..provenance import InputRecord, ProvenanceRecord, alignment_decisions
 from . import interpolation
 
@@ -307,7 +307,7 @@ def _read_dem(wbe: Any, dem_path: str):
                 f"{dem_path} has no CRS — terrain analysis needs one to be meaningful. "
                 "Assign the correct CRS to the source raster first."
             )
-        crs_obj = CRS.from_epsg(epsg) if epsg else CRS.from_wkt(str(wkt))
+        crs_obj = CRS.from_epsg(epsg) if epsg else crs_policy.parse(str(wkt))
         yield dem, (f"EPSG:{epsg}" if epsg else str(wkt)), crs_obj.is_geographic, note
 
 
@@ -366,7 +366,7 @@ def _raster_checks(
 
     # With PAM off: the file's own tags, not what a sidecar beside it says.
     with rasterio.Env(GDAL_PAM_ENABLED="NO"), rasterio.open(output_path) as out:
-        crs = CRS.from_user_input(out.crs) if out.crs else None
+        crs = crs_policy.parse(out.crs) if out.crs else None
         shape = (out.height, out.width)
         found_transform = out.transform
         band = out.read(1, masked=True)

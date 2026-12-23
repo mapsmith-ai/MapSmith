@@ -200,13 +200,11 @@ def spatial_join_routed(
 
 
 def _refuse_naive_antimeridian_at(path: str, crs_label: str) -> None:
-    from pyproj import CRS
-
-    from .. import antimeridian
+    from .. import antimeridian, crs_policy
     from . import vector
 
     try:
-        in_degrees = antimeridian._is_in_degrees(CRS.from_user_input(crs_label))
+        in_degrees = antimeridian._is_in_degrees(crs_policy.parse(crs_label))
     except Exception:  # noqa: BLE001 - an unreadable label is not a CRS in degrees
         in_degrees = False
     if in_degrees:
