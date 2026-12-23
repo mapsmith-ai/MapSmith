@@ -14,7 +14,7 @@ All notable changes to MapSmith are documented here, in the format of
 
 ### Fixed
 
-- Dynamic textual PROJ CRS constructors are now discovered from source and policy-gated, closing coverage gaps left by hand-written entry-point tests.
+- Dynamic textual PROJ CRS constructors are now discovered from source and policy-gated, closing coverage gaps left by hand-written entry-point tests. Prebuilt CRS objects and comparisons involving refused definitions follow the same policy.
 
 - Plan validation now accepts `table` as the declared kind of a vector dataset
   and propagates a single, unambiguous upstream `one` cardinality guarantee

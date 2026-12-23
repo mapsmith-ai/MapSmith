@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import ast
 import json
+import textwrap
 from contextlib import closing
 from pathlib import Path
 
@@ -45,39 +46,77 @@ SOURCE_ROOT = Path(__file__).parents[1] / "src" / "mapsmith"
 
 
 def _dynamic_proj_text_constructors() -> list[tuple[str, int, str, int]]:
-    """Textual PROJ constructors and the policy call that precedes each one."""
+    """Dynamic direct PROJ constructors; only the central policy parser is exempt."""
+    methods = {
+        "from_user_input",
+        "from_json",
+        "from_wkt",
+        "from_string",
+        "from_proj4",
+        "from_json_dict",
+        "from_urn",
+    }
     found = []
     for path in sorted(SOURCE_ROOT.rglob("*.py")):
         tree = ast.parse(path.read_text(encoding="utf-8"))
-        for function in ast.walk(tree):
-            if not isinstance(function, (ast.FunctionDef, ast.AsyncFunctionDef)):
+        crs_names = {"CRS"}
+        pyproj_names = {"pyproj"}
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom) and node.module == "pyproj":
+                crs_names.update(alias.asname or alias.name for alias in node.names if alias.name == "CRS")
+            elif isinstance(node, ast.Import):
+                pyproj_names.update(alias.asname or alias.name for alias in node.names if alias.name == "pyproj")
+        parents = {
+            child: parent
+            for parent in ast.walk(tree)
+            for child in ast.iter_child_nodes(parent)
+        }
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call):
                 continue
-            policy_lines = [
-                node.lineno
-                for node in ast.walk(function)
-                if isinstance(node, ast.Call)
-                and isinstance(node.func, ast.Attribute)
-                and node.func.attr == "parse"
-                and isinstance(node.func.value, ast.Name)
-                and node.func.value.id == "crs_policy"
-            ]
-            for node in ast.walk(function):
-                if (
-                    not isinstance(node, ast.Call)
-                    or not isinstance(node.func, ast.Attribute)
-                    or node.func.attr not in {"from_user_input", "from_json", "from_wkt"}
-                    or not isinstance(node.func.value, ast.Name)
-                    or node.func.value.id != "CRS"
-                    or all(isinstance(argument, ast.Constant) for argument in node.args)
-                ):
-                    continue
-                relative = str(path.relative_to(SOURCE_ROOT))
-                central = relative == "crs_policy.py" and function.name == "parse"
-                policy_line = -1 if central else max(
-                    (line for line in policy_lines if line < node.lineno),
-                    default=0,
-                )
-                found.append((relative, node.lineno, function.name, policy_line))
+            function = node.func
+            direct = isinstance(function, ast.Name) and function.id in crs_names
+            named = (
+                isinstance(function, ast.Attribute)
+                and isinstance(function.value, ast.Name)
+                and function.value.id in crs_names
+                and function.attr in methods
+            )
+            module_direct = (
+                isinstance(function, ast.Attribute)
+                and isinstance(function.value, ast.Name)
+                and function.value.id in pyproj_names
+                and function.attr == "CRS"
+            )
+            module_named = (
+                isinstance(function, ast.Attribute)
+                and isinstance(function.value, ast.Attribute)
+                and isinstance(function.value.value, ast.Name)
+                and function.value.value.id in pyproj_names
+                and function.value.attr == "CRS"
+                and function.attr in methods
+            )
+            if not (direct or named or module_direct or module_named):
+                continue
+            arguments = [*node.args, *(keyword.value for keyword in node.keywords)]
+            if arguments and all(isinstance(argument, ast.Constant) for argument in arguments):
+                continue
+            parent = parents.get(node)
+            scope = "<module>"
+            while parent is not None:
+                if isinstance(parent, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    scope = parent.name
+                    break
+                if isinstance(parent, ast.Lambda):
+                    scope = "<lambda>"
+                    break
+                if isinstance(parent, ast.ClassDef):
+                    scope = f"<class {parent.name}>"
+                    break
+                parent = parents.get(parent)
+            relative = str(path.relative_to(SOURCE_ROOT))
+            central = relative == "crs_policy.py" and scope == "parse"
+            found.append((relative, node.lineno, scope, -1 if central else 0))
     return found
 
 
@@ -92,13 +131,63 @@ def test_every_dynamic_proj_text_constructor_is_policy_gated():
         for path, line, function, policy_line in constructors
         if policy_line == 0
     ]
-    assert not violations, "dynamic PROJ constructors without an earlier crs_policy.parse: " + ", ".join(violations)
+    assert not violations, "dynamic direct PROJ constructors outside crs_policy.parse: " + ", ".join(violations)
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "from pyproj import CRS\nresult = CRS.from_user_input(value=value)",
+        "from pyproj import CRS as PyCRS\nresult = PyCRS.from_user_input(value)",
+        "import pyproj as pp\nresult = pp.CRS.from_user_input(value)",
+        "from pyproj import CRS\nresult = CRS(value)",
+        "from pyproj import CRS\nresult = CRS.from_string(value)",
+        "from pyproj import CRS\nresult = CRS.from_proj4(value)",
+        "from pyproj import CRS\nresult = CRS.from_json_dict(value)",
+        "from pyproj import CRS\nf = lambda value: CRS.from_user_input(value)",
+        (
+            "from pyproj import CRS\nfrom mapsmith import crs_policy\n"
+            "def f(value):\n    crs_policy.parse('EPSG:4326')\n    return CRS.from_user_input(value)"
+        ),
+        (
+            "from pyproj import CRS\nfrom mapsmith import crs_policy\n"
+            "def f(value):\n    def helper():\n        crs_policy.parse(value)\n"
+            "    return CRS.from_user_input(value)"
+        ),
+    ],
+)
+def test_source_guard_catches_constructor_variants(monkeypatch, tmp_path, source):
+    (tmp_path / "case.py").write_text(textwrap.dedent(source), encoding="utf-8")
+    monkeypatch.setitem(globals(), "SOURCE_ROOT", tmp_path)
+    found = _dynamic_proj_text_constructors()
+    assert len(found) == 1
+    assert found[0][0] == "case.py"
+    assert found[0][3] == 0, "direct constructors are default-deny, even after an unrelated policy call"
 
 
 def test_verify_as_crs_applies_the_crs_policy():
     from mapsmith import verify
 
     assert verify.as_crs(HOSTILE[0]) is None
+
+
+def test_verify_as_crs_refuses_a_prebuilt_hostile_crs():
+    from pyproj import CRS
+
+    from mapsmith import verify
+
+    hostile = CRS.from_user_input(HOSTILE[0])
+    assert verify.as_crs(hostile) is None
+
+
+@pytest.mark.parametrize("prebuilt", [False, True])
+def test_same_crs_never_equates_refused_coordinate_systems(prebuilt):
+    from pyproj import CRS
+
+    from mapsmith import verify
+
+    value = CRS.from_user_input(HOSTILE[0]) if prebuilt else HOSTILE[0]
+    assert verify.same_crs(value, value) is False
 
 
 @pytest.mark.parametrize("text", HOSTILE)

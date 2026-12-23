@@ -95,10 +95,6 @@ def as_crs(value: Any) -> Any | None:
     """
     if value is None:
         return None
-    from pyproj import CRS
-
-    if isinstance(value, CRS):
-        return value
     with suppress(Exception):
         return crs_policy.parse(value)
     return None
@@ -112,6 +108,14 @@ def same_crs(left: Any, right: Any) -> bool:
     ``CRS.equals`` quietly returns False for anything it cannot parse — so a
     correct output in a CRS with no EPSG code failed a CRITICAL check.
     """
+    for value in (left, right):
+        why = (
+            crs_policy.reason_to_refuse_text(value)
+            if isinstance(value, str)
+            else crs_policy.reason_to_refuse(value)
+        )
+        if why:
+            return False
     a, b = as_crs(left), as_crs(right)
     if a is not None and b is not None:
         return bool(a.equals(b))
