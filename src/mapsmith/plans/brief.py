@@ -101,19 +101,21 @@ def engine_requirements(plan: Plan) -> list[dict[str, Any]]:
             continue
         requested = step.arguments.get("engine") if step.operation == "spatial_join" else None
         flag = requested if requested and requested != "auto" else binding.engine_flag or "core"
-        if flag in seen:
-            continue
-        seen.add(flag)
-        known_engine = step.operation != "spatial_join" or requested in dispatch.SPATIAL_JOIN_ENGINES
-        extra = None if not known_engine or flag in {"core", "duckdb", "geopandas", "qgis"} else (
-            "sedona" if flag == "sedonadb" else EXTRA_FOR_FLAG.get(flag, flag)
-        )
-        required.append({
-            "engine": flag,
-            "available": True if flag == "core" else bool(available.get(flag)),
-            "extra": extra,
-            "source": {"kind": "engine", "ref": flag},
-        })
+        flags = ("saga", "raster") if flag == "saga" else (flag,)
+        for required_flag in flags:
+            if required_flag in seen:
+                continue
+            seen.add(required_flag)
+            known_engine = step.operation != "spatial_join" or requested in dispatch.SPATIAL_JOIN_ENGINES
+            extra = None if not known_engine or required_flag in {"core", "duckdb", "geopandas", "qgis", "saga"} else (
+                "sedona" if required_flag == "sedonadb" else EXTRA_FOR_FLAG.get(required_flag, required_flag)
+            )
+            required.append({
+                "engine": required_flag,
+                "available": True if required_flag == "core" else bool(available.get(required_flag)),
+                "extra": extra,
+                "source": {"kind": "engine", "ref": required_flag},
+            })
     return required
 
 

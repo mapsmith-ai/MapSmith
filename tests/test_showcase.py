@@ -1763,6 +1763,23 @@ def test_the_readme_catalog_counts_are_the_real_ones():
         f"catalogue has {len(catalog.OPERATIONS)}"
     )
 
+    chosen = re.search(r"plan of five operations chosen out of (\d+)", text)
+    assert chosen, "the worked-analysis catalogue count has been reworded"
+    assert int(chosen.group(1)) == len(catalog.OPERATIONS)
+
+    toolless = re.search(r"no dedicated tool:\s*(\d+) of (\d+) are declared without one", text)
+    assert toolless, "the run_operation catalogue counts have been reworded"
+    assert int(toolless.group(1)) == sum(
+        1 for entry in catalog.OPERATIONS if entry.get("tool") is None
+    )
+    assert int(toolless.group(2)) == len(catalog.OPERATIONS)
+
+
+def test_the_docker_saga_limit_is_public():
+    text = README.read_text(encoding="utf-8")
+    assert "SAGA is not bundled in the Docker image" in text
+    assert "natural_neighbour_interpolation" in text
+
 
 def test_the_retrieval_numbers_agree_between_the_readme_and_the_site():
     """The same measurement is quoted on two surfaces, in prose, in two formats.

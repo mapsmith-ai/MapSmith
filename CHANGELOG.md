@@ -18,6 +18,8 @@ All notable changes to MapSmith are documented here, in the format of
 
 - `join_table` no longer converts missing keys to text or matches them to one another. Null keys stay unmatched without fan-out and remain distinct from literal strings such as `"None"` and `"nan"` for CSV and Parquet tables.
 
+- Natural-neighbour plans now check both SAGA and the `raster` extra, with matching install guidance in the project brief. The supported Docker image documents that external SAGA is not bundled, and the public catalogue counts and engine list include the new operations.
+
 - Dynamic textual PROJ CRS constructors are now discovered from source and policy-gated, closing coverage gaps left by hand-written entry-point tests. Prebuilt CRS objects and comparisons involving refused definitions follow the same policy.
 
 - Plan validation now accepts `table` as the declared kind of a vector dataset

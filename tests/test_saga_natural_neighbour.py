@@ -537,6 +537,32 @@ def test_missing_saga_is_an_actionable_engine_error(monkeypatch, tmp_path):
     assert "pip install" not in report.errors[0].message
 
 
+def test_natural_neighbour_requires_raster_as_well_as_saga(monkeypatch, tmp_path):
+    from mapsmith.plans.brief import engine_requirements
+
+    source = _points(tmp_path, [0.0, 0.0, 0.0, 100.0])
+    current = Plan.model_validate({
+        "steps": [{
+            "id": "surface",
+            "operation": "natural_neighbour_interpolation",
+            "arguments": {
+                "points_path": source,
+                "output_path": str(tmp_path / "out.tif"),
+                "field_name": "v",
+                "cell_size": 20.0,
+            },
+        }]
+    })
+    monkeypatch.setattr(dispatch, "available_engines", lambda: {"saga": True, "raster": False})
+    report = validate(current)
+    assert [issue.code for issue in report.errors] == ["MISSING_EXTRA"]
+    assert "pip install mapsmith[raster]" in report.errors[0].message
+    requirements = {item["engine"]: item for item in engine_requirements(current)}
+    assert requirements["saga"]["available"] is True
+    assert requirements["raster"]["available"] is False
+    assert requirements["raster"]["extra"] == "raster"
+
+
 @REAL_SAGA
 @pytest.mark.slow
 def test_real_run_operation_and_typed_plan(tmp_path):

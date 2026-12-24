@@ -31,8 +31,8 @@ rejection is structural, and so is every other one: a plan that is well formed a
 the wrong question runs instead, which is
 [measured and written down further down this page](#plans-reject-malformed-analyses-before-they-run).
 
-The operations are executed by GeoPandas, DuckDB Spatial, exactextract and Whitebox
-Workflows — never by the model that asked for them. Every dataset lands on disk next to a
+The operations are executed by GeoPandas, DuckDB Spatial, exactextract, Whitebox
+Workflows and SAGA — never by the model that asked for them. Every dataset lands on disk next to a
 lineage manifest: inputs with checksums, the exact parameters, the CRS decisions and *why*,
 engine versions, and the deterministic checks that ran on the result.
 
@@ -71,7 +71,7 @@ this page had already published — including the one in the bullet list below.
 ## A whole analysis, start to finish
 
 This is the thing MapSmith is for, and it is not a single tool call. One question — six
-parcels, a river, an elevation grid — becomes a plan of five operations chosen out of 83,
+parcels, a river, an elevation grid — becomes a plan of five operations chosen out of 85,
 validated before anything runs, executed step by step, and recorded: the search that
 narrowed the catalogue, the arguments that mattered, the CRS decision behind each metric
 step, and the checks that ran on every result.
@@ -213,6 +213,11 @@ Docker is the supported path, and confines the server to the directory you mount
   }
 }
 ```
+
+`natural_neighbour_interpolation` needs both the `raster` extra and an external SAGA
+installation discoverable as `saga_cmd`. **SAGA is not bundled in the Docker image**,
+so that operation is unavailable there unless you extend the image with SAGA; the other
+raster and Whitebox operations are included.
 
 One-click installs:
 
@@ -835,7 +840,7 @@ The applicability filter above runs first for **both** engines — otherwise the
 only be true of one of them, and there is a test that says so.
 
 **Then it runs, tool or no tool.** Most catalog operations have no dedicated tool:
-57 of 83 are declared without one. Available operations run by name through
+59 of 85 are declared without one. Available operations run by name through
 `run_operation(operation, arguments)`. This is deliberate: capability count has no ceiling, but the *exposed tool list* has one, so the catalog
 is allowed to grow faster than the tool list. Arguments are checked against the catalog before
 anything executes — unknown operation (with a "did you mean", from the same ranking), missing or
