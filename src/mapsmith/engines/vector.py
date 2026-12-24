@@ -1607,6 +1607,10 @@ def join_table(
     Leading zeros are the norm in national identifier schemes — ISTAT, FIPS,
     INSEE, postcodes — so the safe reading is the one that preserves them.
 
+    Missing keys never match. Nullable string keys preserve the distinction between
+    missing values and literal text; table rows with a missing key are excluded before
+    merging because pandas would otherwise match null keys to one another.
+
     **Cardinality is measured, not assumed.** If the table has more than one row
     per key, the join multiplies features, and any sum over the result counts
     the duplicated ones twice. The row counts before and after are compared and
@@ -1623,24 +1627,34 @@ def join_table(
         raise ValueError(
             f"key column {on!r} is not in {input_path}. Available: {columns}"
         )
-    # dtype=str on the key alone: the other columns keep their natural types,
-    # because turning a population into a string would trade one silent defect
-    # for another. Parquet goes through the same input-cost guard as the other
+    # The second read is the key alone: literal NA tokens and leading zeros stay
+    # text, and only an empty field is missing. The first read keeps pandas'
+    # normal types and missing-value parsing for every non-key column. Parquet goes through the same input-cost guard as the other
     # engine reads, without forcing a table into a vector/CRS model.
     if str(table_path).lower().endswith(".parquet"):
         readers.refuse_costly_parquet(table_path)
         table = pd.read_parquet(table_path)
     else:
-        table = pd.read_csv(table_path, dtype={on: str})
+        table = pd.read_csv(table_path)
+        if on in table.columns:
+            table[on] = pd.read_csv(
+                table_path,
+                usecols=[on],
+                dtype={on: str},
+                keep_default_na=False,
+                na_values=[""],
+            )[on]
     if on not in table.columns:
         raise ValueError(
             f"key column {on!r} is not in {table_path}. Available: {list(table.columns)}"
         )
-    table[on] = table[on].astype(str)
+    null_table_keys = int(table[on].isna().sum())
+    table = table.loc[table[on].notna()].copy()
+    table[on] = table[on].astype("string")
 
     record = ProvenanceRecord(
         operation="join_table",
-        parameters={"on": on, "how": how, "key_dtype": "str"},
+        parameters={"on": on, "how": how, "key_dtype": "string"},
         inputs=[
             InputRecord.from_path(input_path, crs=verify.crs_label(gdf.crs), argument="input_path"),
             InputRecord.from_path(table_path, argument="table_path"),
@@ -1657,7 +1671,7 @@ def join_table(
         verify.enforce(pre, "join_table", record=written)
 
     gdf = gdf.copy()
-    gdf[on] = gdf[on].astype(str)
+    gdf[on] = gdf[on].astype("string")
     duplicated_keys = int(table[on].duplicated().sum())
     unmatched = int((~gdf[on].isin(set(table[on]))).sum())
 
@@ -1667,6 +1681,10 @@ def join_table(
 
         # Still inside the net: everything between the write and `audited` is, so a
         # note or a check that raises here cannot leave the output without a record.
+        if null_table_keys:
+            record.notes.append(
+                f"{null_table_keys} table row(s) had a null key and could not match any feature"
+            )
         if duplicated_keys:
             record.notes.append(
                 f"{duplicated_keys} duplicate key(s) in the table: the join produced "

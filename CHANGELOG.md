@@ -16,6 +16,8 @@ All notable changes to MapSmith are documented here, in the format of
 
 - Empty GeoParquet field calculations now serialize native GeoArrow CRS declarations as JSON metadata, preserving absent, authority, SRID and PROJJSON declarations with current PyArrow releases.
 
+- `join_table` no longer converts missing keys to text or matches them to one another. Null keys stay unmatched without fan-out and remain distinct from literal strings such as `"None"` and `"nan"` for CSV and Parquet tables.
+
 - Dynamic textual PROJ CRS constructors are now discovered from source and policy-gated, closing coverage gaps left by hand-written entry-point tests. Prebuilt CRS objects and comparisons involving refused definitions follow the same policy.
 
 - Plan validation now accepts `table` as the declared kind of a vector dataset

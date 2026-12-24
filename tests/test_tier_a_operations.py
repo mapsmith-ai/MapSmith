@@ -70,6 +70,67 @@ def test_join_accepts_a_parquet_table_and_keeps_leading_zeros(municipalities, tm
     assert int(gpd.read_parquet(out)["population"].sum()) == 100_000
 
 
+@pytest.mark.parametrize("table_format", ["csv", "parquet"])
+@pytest.mark.parametrize("how", ["left", "inner"])
+def test_join_null_keys_never_match(tmp_path, table_format, how):
+    import pandas as pd
+
+    layer = tmp_path / "null-keys.parquet"
+    gpd.GeoDataFrame(
+        {"feature_id": ["missing1", "known", "missing2"], "key": [None, "A", None]},
+        geometry=[Point(0, 0), Point(1, 1), Point(2, 2)],
+        crs="EPSG:4326",
+    ).to_parquet(layer)
+    table = tmp_path / f"null-keys-table.{table_format}"
+    frame = pd.DataFrame({"key": [None, "A", None], "value": ["NULL_MATCH", "KNOWN", "NULL_MATCH2"]})
+    frame.to_csv(table, index=False) if table_format == "csv" else frame.to_parquet(table)
+    out = tmp_path / f"joined-nulls-{how}.parquet"
+
+    result = vector.join_table(str(layer), str(table), str(out), on="key", how=how)
+    joined = gpd.read_parquet(out)
+    expected_ids = {"missing1", "known", "missing2"} if how == "left" else {"known"}
+    assert set(joined["feature_id"]) == expected_ids
+    assert result["feature_count"] == len(expected_ids)
+    assert result["unmatched_features"] == 2
+    assert result["duplicate_keys"] == 0
+    assert _manifest(out)["parameters"]["key_dtype"] == "string"
+    assert any("2 table row(s) had a null key" in note for note in _manifest(out)["notes"])
+    if how == "left":
+        by_id = joined.set_index("feature_id")
+        assert by_id.loc["known", "value"] == "KNOWN"
+        assert pd.isna(by_id.loc["missing1", "value"])
+        assert pd.isna(by_id.loc["missing2", "value"])
+
+
+@pytest.mark.parametrize("table_format", ["csv", "parquet"])
+@pytest.mark.parametrize("how", ["left", "inner"])
+def test_join_null_keys_do_not_equal_literal_missing_words(tmp_path, table_format, how):
+    import pandas as pd
+
+    layer = tmp_path / "literal-keys.parquet"
+    gpd.GeoDataFrame(
+        {"feature_id": ["null", "none", "nan"], "key": [None, "None", "nan"]},
+        geometry=[Point(0, 0), Point(1, 1), Point(2, 2)],
+        crs="EPSG:4326",
+    ).to_parquet(layer)
+    table = tmp_path / f"literal-keys-table.{table_format}"
+    frame = pd.DataFrame(
+        {"key": [None, "None", "nan"], "value": ["NULL_MATCH", "LITERAL_NONE", "LITERAL_NAN"]}
+    )
+    frame.to_csv(table, index=False) if table_format == "csv" else frame.to_parquet(table)
+    out = tmp_path / f"joined-literal-keys-{how}.parquet"
+
+    result = vector.join_table(str(layer), str(table), str(out), on="key", how=how)
+    by_id = gpd.read_parquet(out).set_index("feature_id")
+    assert result["feature_count"] == (3 if how == "left" else 2)
+    assert result["unmatched_features"] == 1
+    assert set(by_id.index) == ({"null", "none", "nan"} if how == "left" else {"none", "nan"})
+    if how == "left":
+        assert pd.isna(by_id.loc["null", "value"])
+    assert by_id.loc["none", "value"] == "LITERAL_NONE"
+    assert by_id.loc["nan", "value"] == "LITERAL_NAN"
+
+
 def test_join_reports_the_fan_out(tmp_path):
     parcels = tmp_path / "parcels.parquet"
     gpd.GeoDataFrame(
