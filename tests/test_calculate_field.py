@@ -396,6 +396,44 @@ def test_calculate_field_empty_replacement_uses_the_calculated_type(tmp_path):
     assert pq.read_schema(out).field("a").type == "bool"
 
 
+@pytest.mark.parametrize(
+    ("declaration", "expected"),
+    [
+        ("", "OGC:CRS84"),
+        ("EPSG:3857", "EPSG:3857"),
+        ("srid:5070", "srid:5070"),
+        ('{"type":"GeographicCRS","name":"custom"}', {"type": "GeographicCRS", "name": "custom"}),
+    ],
+)
+def test_geo_wkb_extension_serializes_crs_as_json_metadata(declaration, expected):
+    field_type = field_calculation._GeoWkbType(declaration)
+    serialized = field_type.__arrow_ext_serialize__()
+    assert json.loads(serialized) == {"crs": expected}
+    restored = type(field_type).__arrow_ext_deserialize__(field_type.storage_type, serialized)
+    assert restored.__arrow_ext_serialize__() == serialized
+
+
+def test_calculate_field_empty_input_preserves_a_declared_native_crs(tmp_path):
+    import duckdb
+
+    source = tmp_path / "empty_declared.parquet"
+    con = duckdb.connect()
+    con.load_extension("spatial")
+    con.execute(
+        f"COPY (SELECT CAST(7.0 AS DOUBLE) AS a, "
+        f"ST_SetCRS(ST_Point(0, 0), 'EPSG:3857') AS geom LIMIT 0) "
+        f"TO '{source.as_posix()}' (FORMAT parquet, geoparquet_version 'BOTH')"
+    )
+    con.close()
+    out = tmp_path / "empty_declared_out.parquet"
+    field_calculation.calculate_field(str(source), str(out), "answer", "a + 1")
+    from mapsmith import readers
+
+    source_declaration = dict(readers.native_geometry_columns(source))["geom"]
+    output_declaration = dict(readers.native_geometry_columns(out))["geom"]
+    assert json.loads(output_declaration) == json.loads(source_declaration)
+
+
 def test_calculate_field_empty_input_preserves_native_geometry_types(tmp_path):
     import duckdb
 

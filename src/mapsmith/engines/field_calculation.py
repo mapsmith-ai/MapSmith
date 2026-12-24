@@ -44,11 +44,25 @@ class _GeoWkbType:
                 super().__init__(pa.binary(), "geoarrow.wkb")
 
             def __arrow_ext_serialize__(self) -> bytes:
-                return self.declaration.encode()
+                if not self.declaration:
+                    crs: Any = "OGC:CRS84"
+                else:
+                    try:
+                        parsed = json.loads(self.declaration)
+                    except json.JSONDecodeError:
+                        parsed = None
+                    crs = parsed if isinstance(parsed, dict) else self.declaration
+                return json.dumps({"crs": crs}, separators=(",", ":")).encode()
 
             @classmethod
             def __arrow_ext_deserialize__(cls, storage_type, serialized):
-                return cls(serialized.decode())
+                payload = json.loads(serialized)
+                crs = payload.get("crs")
+                declaration = (
+                    json.dumps(crs, separators=(",", ":"))
+                    if isinstance(crs, dict) else (crs or "")
+                )
+                return cls(declaration)
 
         return GeoWkb(crs)
 
