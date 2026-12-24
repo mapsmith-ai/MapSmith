@@ -6,6 +6,10 @@ All notable changes to MapSmith are documented here, in the format of
 
 ## [Unreleased]
 
+- Records keep declaring `spec_version` `1.0.0-draft.12`.
+
+## [0.15.0] - 2026-12-24
+
 ### Added
 
 - **`rbf_interpolation`: exact Gaussian radial-basis surfaces.** The operation uses Whitebox's exact solver (`approximate_mode=False`) with a required positive finite shape weight, a required numeric field, a projected point CRS and a verified grid. It runs through `run_operation` and typed plans, normalizes the executed input to distinct points and refuses input/output collisions with the nodata sentinel instead of returning a masked surface as verified. No approximate estimator, alternate basis or polynomial term is exposed.
@@ -27,8 +31,6 @@ All notable changes to MapSmith are documented here, in the format of
   instead of rejecting it against `same_as_input`.
 - `join_table` now accepts tabular upstream inputs in its applicability
   contract and in the operation schema, matching what the operation executes.
-
-- Records keep declaring `spec_version` `1.0.0-draft.12`.
 
 ## [0.14.1] - 2026-12-07
 

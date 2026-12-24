@@ -46,7 +46,7 @@ hundred-line emitter that never imports MapSmith. Records carry `spec_version`, 
 real MapSmith output against the spec's own validator. The specification is archived and citable
 as [10.5281/zenodo.22205213](https://doi.org/10.5281/zenodo.22205213), a concept DOI that
 resolves to the latest *archived* draft. Records written by 0.8.0 to 0.13.1 declare `1.0.0-draft.10`, and
-0.7.x's declare `1.0.0-draft.8`; records written by 0.14.x declare `1.0.0-draft.12` — no normative
+0.7.x's declare `1.0.0-draft.8`; records written by 0.14.x and 0.15.x declare `1.0.0-draft.12` — no normative
 change, the same records validate against both drafts. If the DOI shows an earlier one, the archive has not caught up, and the
 [repository](https://github.com/mapsmith-ai/manifest-spec) holds the text they are written against. The names MapSmith puts
 in a record beyond the ones the specification defines — every extension check name, and every
@@ -229,10 +229,10 @@ or from a terminal: `code --add-mcp '{"name":"mapsmith","command":"uvx","args":[
 To check it runs before wiring a client, `uvx mapsmith` starts the server on stdio
 (Ctrl-C to quit) — it speaks MCP, not a CLI, so a silent prompt means it is working.
 
-This page describes **0.14.1**, which is what that command installs. Its
-[release notes](CHANGELOG.md#0141---2026-12-07) run SedonaDB in a worker process, so a join
-cannot poison the server's later GeoParquet reads or take the server down with it. When `main` runs
-ahead of the published artifact, [the Unreleased notes](CHANGELOG.md#unreleased) list the difference.
+This page describes **0.15.0**, which is what that command installs. Its
+[release notes](CHANGELOG.md#0150---2026-12-24) add true Sibson natural-neighbour and exact
+Gaussian RBF interpolation, typed-plan table handling, and fixes for GeoParquet metadata,
+null join keys and CRS parsing.
 `export_map_package` — results delivered as a
 self-contained map artifact: an offline HTML map with the workflow and the verification outcome
 per layer, data for ArcGIS Pro and QGIS, provenance records with no local paths — and extend the
@@ -348,7 +348,7 @@ for it:
 ```json
 {
   "spec_version": "1.0.0-draft.12",
-  "producer": {"name": "mapsmith", "version": "0.14.1"},
+  "producer": {"name": "mapsmith", "version": "0.15.0"},
   "operation": "buffer_layer",
   "parameters": {"distance_meters": 300.0},
   "inputs": [{
