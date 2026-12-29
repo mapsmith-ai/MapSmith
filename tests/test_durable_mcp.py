@@ -251,7 +251,7 @@ def test_real_clients_run_both_async_entry_points(postgres_url, tmp_path, monkey
         plan_id = _payload(planned)["job_id"]
         _worker_once(postgres_url, tmp_path)
         plan_view = _payload(await client.call_tool("manage_job", {"action": "get", "job_id": plan_id}))
-        assert plan_view["status"] == "succeeded"
+        assert plan_view["status"] == "succeeded", json.dumps(plan_view)
         assert plan_view["result"]["executed"] is True
 
         missing = await client.call_tool("manage_job", {"action": "get", "job_id": str(uuid.uuid4())})

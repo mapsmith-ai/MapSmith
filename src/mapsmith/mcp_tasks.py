@@ -112,6 +112,12 @@ def public_tool_result(view) -> dict[str, Any]:
     return result.model_dump(by_alias=True, mode="json", exclude_none=True)
 
 
+def task_wire(result: StableTask) -> dict[str, Any]:
+    data = result.model_dump(by_alias=True, mode="json", exclude_none=True)
+    data["ttlMs"] = result.ttl_ms
+    return data
+
+
 def task_view(view, *, creating=False) -> Result:
     fields = {
         "task_id": str(view.job_id),
@@ -125,6 +131,25 @@ def task_view(view, *, creating=False) -> Result:
         return CreateStableTaskResult(**fields)
     result = public_tool_result(view) if view.status in {JobState.SUCCEEDED, JobState.FAILED} else None
     return GetStableTaskResult(**fields, result=result)
+
+
+def _accepted_job_id(result) -> str | None:
+    if isinstance(result, CallToolResult):
+        if result.is_error:
+            return None
+        payload = result.structured_content
+    elif isinstance(result, Mapping):
+        if result.get("isError"):
+            return None
+        payload = result.get("structuredContent")
+    else:
+        return None
+    if isinstance(payload, Mapping) and "job_id" not in payload and set(payload) == {"result"}:
+        payload = payload["result"]
+    if not isinstance(payload, Mapping):
+        return None
+    job_id = payload.get("job_id")
+    return job_id if isinstance(job_id, str) and job_id else None
 
 
 def _require_tasks(ctx) -> None:
@@ -161,6 +186,19 @@ class MapSmithTasksExtension(Extension):
             UPDATE_TASK.server_binding(self.update, protocol_versions=versions),
             CANCEL_TASK.server_binding(self.cancel, protocol_versions=versions),
         )
+
+    async def intercept_tool_call(self, params, ctx, call_next):
+        eligible = (
+            ctx.protocol_version in MODERN_PROTOCOL_VERSIONS
+            and params.name in {"run_operation", "execute_plan"}
+            and (params.arguments or {}).get("execution_mode") == "async"
+            and request_declares_tasks(ctx)
+        )
+        result = await call_next(ctx)
+        job_id = _accepted_job_id(result) if eligible else None
+        if job_id is None:
+            return result
+        return task_wire(task_view(_job(job_id), creating=True))
 
     async def get(self, ctx, params: TaskIdParams) -> GetStableTaskResult:
         _require_tasks(ctx)
