@@ -126,8 +126,8 @@ def test_real_0_16_ledger_is_migrated_without_inventing_recovery(postgres_url):
         rows = {
             str(row[0]): row
             for row in conn.execute(
-                "SELECT id, status, error, namespace, idempotency_key, request_version "
-                "FROM mapsmith_jobs"
+                "SELECT id, status, error, namespace, idempotency_key, request_version, "
+                "created_at, started_at FROM mapsmith_jobs"
             )
         }
     assert rows["00000000-0000-0000-0000-000000000001"][1] == "succeeded"
@@ -140,3 +140,4 @@ def test_real_0_16_ledger_is_migrated_without_inventing_recovery(postgres_url):
         assert row[3] == "legacy"
         assert row[4] is None
         assert row[5] == "0.16.0"
+        assert row[6] == row[7]

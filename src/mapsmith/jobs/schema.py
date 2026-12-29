@@ -42,7 +42,7 @@ ALTER TABLE mapsmith_jobs
     ADD COLUMN IF NOT EXISTS created_with_version TEXT NOT NULL DEFAULT '0.16.0';
 
 ALTER TABLE mapsmith_jobs ALTER COLUMN status SET DEFAULT 'queued';
-UPDATE mapsmith_jobs SET created_at = started_at WHERE created_at IS NULL;
+UPDATE mapsmith_jobs SET created_at = started_at WHERE request_version = '0.16.0' AND request IS NULL;
 UPDATE mapsmith_jobs SET status = 'succeeded' WHERE status = 'completed';
 UPDATE mapsmith_jobs
     SET status = 'failed', error = COALESCE(error, 'LEGACY_INTERRUPTED'), finished_at = COALESCE(finished_at, now())
@@ -145,9 +145,9 @@ def migrate(database_url: str) -> SchemaVersion:
     import psycopg
 
     with psycopg.connect(database_url) as conn:
-        _ensure_migration_table(conn)
         with conn.transaction():
             conn.execute("SELECT pg_advisory_xact_lock(%s)", (_LOCK_KEY,))
+            _ensure_migration_table(conn)
             rows = _stored_versions(conn)
             _check_known(rows)
             installed = {version for version, _ in rows}
