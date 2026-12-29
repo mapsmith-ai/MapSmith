@@ -29,7 +29,7 @@ def _watch(path: Path, pid: int):
         "\nwhile time.monotonic()<deadline:\n"
         "    if path.exists():\n"
         "        if os.name=='nt':\n"
-        "            subprocess.run(['taskkill','/PID',str(pid),'/F'],check=False)\n"
+        "            subprocess.run(['taskkill','/PID',str(pid),'/T','/F'],check=False)\n"
         "        else:\n"
         "            os.kill(pid,signal.SIGTERM)\n"
         "        break\n"

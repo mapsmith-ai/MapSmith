@@ -103,7 +103,7 @@ deadline=time.monotonic()+60
 while time.monotonic()<deadline:
     if path.exists():
         if os.name=='nt':
-            subprocess.run(['taskkill','/PID',str(pid),'/F'],check=False)
+            subprocess.run(['taskkill','/PID',str(pid),'/T','/F'],check=False)
         else:
             os.kill(pid,signal.SIGTERM)
         break
@@ -124,7 +124,7 @@ while time.monotonic()<deadline:
         row=conn.execute('SELECT status FROM mapsmith_jobs WHERE id=%s::uuid',(job_id,)).fetchone()
     if row and row[0]=='succeeded':
         if os.name=='nt':
-            subprocess.run(['taskkill','/PID',str(pid),'/F'],check=False)
+            subprocess.run(['taskkill','/PID',str(pid),'/T','/F'],check=False)
         else:
             os.kill(pid,signal.SIGTERM)
         break
@@ -190,7 +190,37 @@ def test_crash_after_seal_never_reruns_the_engine(postgres_url, tmp_path, monkey
 
 
 def test_parent_crash_during_link_recovers_without_rerun(postgres_url, tmp_path, monkeypatch):
-    accepted, output = _accepted(postgres_url, tmp_path, monkeypatch, "parent-crash.parquet")
+    monkeypatch.setenv("DATABASE_URL", postgres_url)
+    migrate(postgres_url)
+    source = tmp_path / "input.parquet"
+    gpd.GeoDataFrame(geometry=[Point(0, 0)], crs="EPSG:4326").to_parquet(source)
+    outputs = [tmp_path / f"item-{index:02d}.parquet" for index in range(20)]
+    plan = {
+        "goal": "parent crash during a multi-artifact publication",
+        "steps": [
+            {
+                "id": f"step_{index:02d}",
+                "operation": "buffer_layer",
+                "arguments": {
+                    "input_path": str(source),
+                    "distance_meters": 10,
+                    "output_path": str(output),
+                },
+            }
+            for index, output in enumerate(outputs)
+        ],
+    }
+    accepted = enqueue(
+        EnqueueRequest(
+            namespace="test",
+            operation="execute_plan",
+            request={"plan": plan},
+            idempotency_key=uuid.uuid4().hex,
+            workspace=str(tmp_path),
+            output_paths=[str(output) for output in outputs],
+            created_with_version="0.16.0",
+        )
+    )
     monkeypatch.setenv("MAPSMITH_WORKER_LEASE_SECONDS", "0.2")
     process = subprocess.Popen(
         [sys.executable, "-m", "mapsmith.jobs.worker", "--once"],
@@ -199,20 +229,25 @@ def test_parent_crash_during_link_recovers_without_rerun(postgres_url, tmp_path,
         stderr=subprocess.PIPE,
         text=True,
     )
-    watcher = _watch_path(output, process.pid)
+    watcher = _watch_path(outputs[0], process.pid)
     try:
-        assert process.wait(timeout=60) != 0
+        returncode = process.wait(timeout=90)
+        interrupted = get("test", accepted.job_id)
+        assert returncode != 0, f"{returncode}: {interrupted.status} {interrupted.error} {interrupted.result}"
         assert watcher.wait(timeout=10) == 0
     finally:
         if process.poll() is None:
             process.terminate()
             process.wait(timeout=10)
+    interrupted = get("test", accepted.job_id)
+    assert interrupted.status is JobState.RUNNING, f"{interrupted.error}: {interrupted.result}"
     _wait_for(lambda: _lease_expired(postgres_url, accepted.job_id))
     _run_worker(tmp_path, postgres_url, "--once")
 
-    assert get("test", accepted.job_id).status is JobState.SUCCEEDED
-    assert output.is_file()
-    assert _calls(tmp_path) == 1
+    recovered = get("test", accepted.job_id)
+    assert recovered.status is JobState.SUCCEEDED, f"{recovered.error}: {recovered.result}"
+    assert all(output.is_file() for output in outputs)
+    assert _calls(tmp_path) == 20
 
 
 def test_commit_survives_a_parent_crash_before_the_response(postgres_url, tmp_path, monkeypatch):
@@ -541,6 +576,7 @@ def test_two_workers_execute_only_one_attempt(postgres_url, tmp_path, monkeypatc
     for process in processes:
         assert process.wait(timeout=60) == 0
 
-    assert get("test", accepted.job_id).status is JobState.SUCCEEDED
+    finished = get("test", accepted.job_id)
+    assert finished.status is JobState.SUCCEEDED, f"{finished.error}: {finished.result}"
     assert output.is_file()
     assert _calls(tmp_path) == 1
