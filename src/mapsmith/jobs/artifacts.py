@@ -371,6 +371,10 @@ def _load_seal(claim: Claim) -> AttemptSeal:
         raise JobError("INVALID_ATTEMPT_SEAL", "the attempt has no valid seal") from exc
 
 
+def load_seal(claim: Claim) -> AttemptSeal:
+    return _load_seal(claim)
+
+
 def _begin_publication(claim: Claim, seal: AttemptSeal) -> None:
     from psycopg.types.json import Jsonb
 

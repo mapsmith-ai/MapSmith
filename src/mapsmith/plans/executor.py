@@ -24,6 +24,7 @@ from typing import Any
 
 from .. import verify
 from ..errors import DomainImportError, DomainRuntimeError, DomainTypeError, DomainValueError
+from ..jobs.context import JobCancelled
 from ..provenance import redact_secrets
 from .models import REFERENCE, Plan, RepairRequest
 from .registry import BINDINGS
@@ -49,7 +50,7 @@ def _public_error(exc: Exception) -> str:
     )
 
 
-def execute(plan: Plan, repair: RepairRequest | None = None) -> dict[str, Any]:
+def execute(plan: Plan, repair: RepairRequest | None = None, *, context=None) -> dict[str, Any]:
     """Validate, then run the plan. Returns per-step results and the plan manifest."""
     report = validate(plan)
     if not report.valid:
@@ -89,7 +90,22 @@ def execute(plan: Plan, repair: RepairRequest | None = None) -> dict[str, Any]:
                 record["attempted_output"] = value
         clock = time.perf_counter()
         try:
+            if context is not None:
+                context.checkpoint()
+                kwargs = context.map_arguments(kwargs)
             result = binding.loader()(**kwargs)
+        except JobCancelled:
+            record["status"] = "cancelled"
+            record["error"] = "job cancelled"
+            record["elapsed_ms"] = round((time.perf_counter() - clock) * 1000, 1)
+            failure = {
+                "step_id": step.id,
+                "error": "job cancelled",
+                "kind": "cancelled",
+            }
+            record["failure"] = failure
+            steps.append(record)
+            break
         except Exception as exc:
             record["status"] = "failed"
             record["error"] = f"{type(exc).__name__}: {exc}"
@@ -128,6 +144,8 @@ def execute(plan: Plan, repair: RepairRequest | None = None) -> dict[str, Any]:
                 outputs[step.id] = value
                 last_produced_output = value
         steps.append(record)
+        if context is not None:
+            context.journal_step(record)
 
     manifest_path = _write_plan_manifest(
         plan, report, steps, outputs, started, repair_context, failure, last_produced_output
@@ -148,6 +166,8 @@ def execute(plan: Plan, repair: RepairRequest | None = None) -> dict[str, Any]:
         ),
     }
     if failure:
+        if failure.get("kind") == "cancelled":
+            response["cancelled"] = True
         response["failed_step"] = failure
         response["reason"] = (
             f"step '{failure['step_id']}' failed; earlier outputs and their "
