@@ -232,6 +232,7 @@ To check it runs before wiring a client, `uvx mapsmith` starts the server on std
 This page describes **0.16.0**, which is what that command installs. Its
 [release notes](CHANGELOG.md#0160---2026-12-29) migrate the server to MCP SDK 2.4.1, preserve
 legacy and modern clients, and harden error reporting without exposing internal diagnostics.
+On this development branch, [Unreleased](CHANGELOG.md#unreleased) lists changes made after that release.
 `export_map_package` — results delivered as a
 self-contained map artifact: an offline HTML map with the workflow and the verification outcome
 per layer, data for ArcGIS Pro and QGIS, provenance records with no local paths — and extend the
