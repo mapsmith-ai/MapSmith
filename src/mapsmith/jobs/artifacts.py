@@ -338,9 +338,9 @@ def _load_seal(claim: Claim) -> AttemptSeal:
     try:
         raw = json.loads((_attempt_root(claim) / "seal.json").read_text(encoding="utf-8"))
         if raw.get("seal_version") != 1 or raw.get("job_id") != str(claim.job_id):
-            raise ValueError("wrong seal identity")
+            raise JobError("INVALID_ATTEMPT_SEAL", "wrong seal identity")
         if raw.get("attempt") != claim.attempt or not isinstance(raw.get("result"), dict):
-            raise ValueError("wrong seal attempt or result")
+            raise JobError("INVALID_ATTEMPT_SEAL", "wrong seal attempt or result")
         artifacts = tuple(
             SealedArtifact(
                 artifact["logical_path"],
@@ -360,12 +360,12 @@ def _load_seal(claim: Claim) -> AttemptSeal:
             canonical_dataset_path(artifact.final_path, claim.workspace)
             reservation = reserved.get(artifact.final_path)
             if reservation is None or artifact.logical_path != reservation[0]:
-                raise ValueError("artifact is not reserved")
+                raise JobError("INVALID_ATTEMPT_SEAL", "artifact is not reserved")
             expected_staged = _contained_staging(_attempt_root(claim), reservation[2], claim.attempt)
             if staged != expected_staged:
-                raise ValueError("artifact staging path differs from its reservation")
+                raise JobError("INVALID_ATTEMPT_SEAL", "artifact staging path differs from its reservation")
             if not artifact.members or not artifact.digest:
-                raise ValueError("empty artifact")
+                raise JobError("INVALID_ATTEMPT_SEAL", "empty artifact")
         return seal
     except (OSError, ValueError, TypeError, KeyError) as exc:
         raise JobError("INVALID_ATTEMPT_SEAL", "the attempt has no valid seal") from exc
