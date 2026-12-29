@@ -30,6 +30,22 @@ jobs:
         # one green tick. The floor moved instead of the pin, because pinning
         # would have frozen us on an old rasterio to keep an old Python alive.
         python-version: ["3.12", "3.14"]
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: mapsmith
+          POSTGRES_PASSWORD: mapsmith-test
+          POSTGRES_DB: mapsmith_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U mapsmith"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 20
+    env:
+      MAPSMITH_TEST_DATABASE_URL: postgresql://mapsmith:mapsmith-test@127.0.0.1:5432/mapsmith_test
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -42,7 +58,7 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
       - name: Install
-        run: pip install -e .[test,raster,whitebox]
+        run: pip install -e .[test,raster,whitebox,postgres]
       # The embedding model is a 130 MB fetch from a third party, and on
       # 2026-08-29 that party answered 429 and turned this build red for a
       # reason that had nothing to do with the code. The cache key is the pinned

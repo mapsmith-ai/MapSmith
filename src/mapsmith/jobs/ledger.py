@@ -1,12 +1,7 @@
-"""Durable job ledger on Postgres (optional).
+"""Best-effort synchronous job ledger on Postgres (optional).
 
-Every tool call is modeled as a job row from day one (id, operation, params,
-status, artifact, manifest). Execution stays in-process for now; the same
-table will back the MCP Tasks extension and a worker queue later — designed-in
-seam, deferred infrastructure.
-
-If DATABASE_URL is unset (or psycopg is not installed) the ledger is a no-op:
-local/stdio users need zero infrastructure.
+Execution stays in-process for synchronous callers. Without DATABASE_URL or psycopg
+this remains a no-op, so local/stdio users need zero infrastructure.
 """
 
 from __future__ import annotations
@@ -17,7 +12,7 @@ import uuid
 from contextlib import contextmanager
 from typing import Any
 
-from .provenance import redact_secrets
+from ..provenance import redact_secrets
 
 _DDL = """
 CREATE TABLE IF NOT EXISTS mapsmith_jobs (
@@ -66,9 +61,7 @@ def job(operation: str, params: dict[str, Any]):
         _ensure_schema(conn)
         conn.execute(
             "INSERT INTO mapsmith_jobs (id, operation, params) VALUES (%s, %s, %s)",
-            # same redaction as the manifests: `run_sql` params carry arbitrary
-            # agent-written SQL, and a ledger outlives the session it recorded —
-            # a credential in here is a credential in a backup (issue #18)
+            # Credentials must not outlive the call in an unredacted ledger.
             (job_id, operation, json.dumps(redact_secrets(params), default=str)),
         )
     try:
@@ -79,16 +72,13 @@ def job(operation: str, params: dict[str, Any]):
             conn.execute(
                 "UPDATE mapsmith_jobs SET status='failed', error=%s, finished_at=now() "
                 "WHERE id=%s",
-                # the message too, not just the params: a DuckDB error quotes
-                # the statement that failed, so an unredacted `error` column
-                # would carry exactly what the `params` column was cleaned of
                 (redact_secrets(str(exc))[:2000], job_id),
             )
             conn.close()
         raise
     if conn is not None:
         conn.execute(
-            "UPDATE mapsmith_jobs SET status='completed', artifact=%s, finished_at=now() "
+            "UPDATE mapsmith_jobs SET status='succeeded', artifact=%s, finished_at=now() "
             "WHERE id=%s",
             (result.get("output"), job_id),
         )

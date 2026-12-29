@@ -76,6 +76,7 @@ test = ["pytest>=9.0.3", "ruff>=0.16,<0.17", "jsonschema>=4.23"]
 
 [project.scripts]
 mapsmith = "mapsmith.server:main"
+mapsmith-jobs = "mapsmith.jobs.cli:main"
 
 [project.urls]
 Homepage = "https://github.com/mapsmith-ai/MapSmith"

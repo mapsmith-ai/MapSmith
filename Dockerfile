@@ -10,7 +10,7 @@ COPY src ./src
 # raster + whitebox extras ship manylinux x86_64 wheels; the image is amd64-only.
 # SAGA is deliberately not bundled: natural_neighbour_interpolation needs an
 # extended image with saga_cmd, while the other raster operations work here.
-RUN pip install --no-cache-dir ".[raster,whitebox]"
+RUN pip install --no-cache-dir ".[raster,whitebox,postgres]"
 
 # Unprivileged by default (#19). uid 1000 on purpose rather than a high system
 # uid: the supported way to run this is a bind mount of your own data directory,
