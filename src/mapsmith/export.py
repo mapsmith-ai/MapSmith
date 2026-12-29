@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import copy
 import json
+import logging
 import shutil
 from pathlib import Path
 from typing import Any
@@ -33,6 +34,8 @@ from typing import Any
 from . import preview, readers, verify
 from .errors import DomainValueError
 from .provenance import InputRecord, ProvenanceRecord, dataset_sha256, read_provenance
+
+logger = logging.getLogger(__name__)
 
 _OTHER_RASTER_EXTENSIONS = (".img", ".asc", ".nc", ".vrt", ".jp2", ".png", ".jpg", ".jpeg")
 _MAX_MANIFEST_BYTES = 4 * 1024 * 1024  # same ceiling as lineage.py
@@ -507,8 +510,9 @@ def export_package(
     for path in paths:
         try:
             payloads.append(preview.map_preview([path]))
-        except Exception as exc:  # noqa: BLE001 — the exception is the warning's text
-            extras_warnings.append(f"preview unavailable for {Path(path).name}: {exc}")
+        except Exception:
+            logger.exception("preview unavailable for %s", path)
+            extras_warnings.append(f"preview unavailable for {Path(path).name}")
     merged_layers = [layer for p in payloads for layer in p["layers"]]
     for layer in merged_layers:
         if "path" in layer:
@@ -553,11 +557,9 @@ def export_package(
 
             walk = lineage(path, scan_root=str(Path(path).parent))
             proof["workflow"] = [step["operation"] for step in walk.get("steps", [])]
-        except Exception as exc:  # noqa: BLE001 — the package still ships, with the reason shown
-            message = str(exc)
-            for path_variant in paths:
-                message = message.replace(path_variant, Path(path_variant).name)
-            proof["workflow_error"] = message
+        except Exception:
+            logger.exception("lineage unavailable for %s", path)
+            proof["workflow_error"] = "lineage unavailable; see the server log for diagnostics"
         proofs.append(proof)
 
     index_html = out / "index.html"

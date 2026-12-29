@@ -15,17 +15,22 @@ back per step so a completed run that produced nothing cannot look like a win.
 
 from __future__ import annotations
 
+import copy
 import json
+import logging
 import time
 from datetime import UTC, datetime
 from typing import Any
 
 from .. import verify
+from ..errors import DomainImportError, DomainRuntimeError, DomainTypeError, DomainValueError
 from ..provenance import redact_secrets
 from .models import REFERENCE, Plan, RepairRequest
 from .registry import BINDINGS
 from .repair import RepairRefusal, metadata, prepare
 from .validator import validate
+
+logger = logging.getLogger(__name__)
 
 # step-result keys worth echoing back to the agent (full details live in provenance)
 _ECHO_KEYS = (
@@ -33,6 +38,15 @@ _ECHO_KEYS = (
     "warnings",  # non-critical verification failures (empty results, disjoint inputs)
     "repairs",  # geometry MapSmith rewrote: must not be invisible at plan level
 )
+
+
+def _public_error(exc: Exception) -> str:
+    if isinstance(exc, (DomainValueError, DomainTypeError, DomainRuntimeError, DomainImportError)):
+        return f"{type(exc).__name__}: {exc}"
+    return (
+        f"{type(exc).__name__}: operation failed; internal diagnostics are in the "
+        "plan manifest and server log"
+    )
 
 
 def execute(plan: Plan, repair: RepairRequest | None = None) -> dict[str, Any]:
@@ -76,15 +90,19 @@ def execute(plan: Plan, repair: RepairRequest | None = None) -> dict[str, Any]:
         clock = time.perf_counter()
         try:
             result = binding.loader()(**kwargs)
-        except Exception as exc:  # noqa: BLE001 — every engine failure must reach the manifest
+        except Exception as exc:
             record["status"] = "failed"
             record["error"] = f"{type(exc).__name__}: {exc}"
             record["elapsed_ms"] = round((time.perf_counter() - clock) * 1000, 1)
             failure = {
                 "step_id": step.id,
-                "error": record["error"],
+                "error": _public_error(exc),
                 "kind": "verification" if isinstance(exc, verify.VerificationError) else "runtime",
             }
+            if not isinstance(
+                exc, (DomainValueError, DomainTypeError, DomainRuntimeError, DomainImportError)
+            ):
+                logger.exception("plan step %s (%s) failed", step.id, step.operation)
             if isinstance(exc, verify.VerificationError):
                 failure["checks"] = [
                     {
@@ -114,10 +132,15 @@ def execute(plan: Plan, repair: RepairRequest | None = None) -> dict[str, Any]:
     manifest_path = _write_plan_manifest(
         plan, report, steps, outputs, started, repair_context, failure, last_produced_output
     )
+    public_steps = copy.deepcopy(steps)
+    if failure:
+        for record in public_steps:
+            if record["id"] == failure["step_id"]:
+                record["error"] = failure["error"]
     response: dict[str, Any] = {
         "executed": failure is None,
         "plan_sha256": plan.sha256(),
-        "steps": steps,
+        "steps": public_steps,
         "plan_manifest": manifest_path,
         "repair": metadata(
             repair_context, executed=failure is None, failure=failure,

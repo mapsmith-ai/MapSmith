@@ -164,3 +164,104 @@ def test_synchronous_tool_invocations_are_serialized():
         first_future.result(timeout=2)
         second_future.result(timeout=2)
     assert second_entered.is_set()
+
+
+def test_verification_error_remains_actionable_at_the_mcp_boundary():
+    from mapsmith.verify import VerificationError
+
+    def fail():
+        raise VerificationError("critical verification failed", operation="buffer_layer", failures=())
+
+    with pytest.raises(ToolError, match="critical verification failed"):
+        server._invoke_tool(fail)
+
+
+def test_engine_unavailable_remains_actionable_at_the_mcp_boundary():
+    from mapsmith.engines import dispatch
+
+    with pytest.raises(ToolError, match="not available"):
+        server._invoke_tool(dispatch.pick, dispatch.Workload.SQL, "missing-engine")
+
+
+def test_optional_dependency_guidance_remains_actionable():
+    from mapsmith.errors import DomainImportError
+
+    def fail():
+        raise DomainImportError("pip install mapsmith[raster]")
+
+    with pytest.raises(ToolError, match=r"pip install mapsmith\[raster\]"):
+        server._invoke_tool(fail)
+
+
+def test_sql_crs_wrapper_does_not_promote_internal_error_text(monkeypatch):
+    from mapsmith import crs_policy, sql_policy
+
+    sentinel = "C:/private/crs-wrapper-sentinel"
+
+    def fail(value, **kwargs):
+        raise RuntimeError(sentinel)
+
+    monkeypatch.setattr(crs_policy, "parse", fail)
+    with pytest.raises(ToolError) as caught:
+        server._invoke_tool(sql_policy._check_crs_text, "ST_Transform()", "not-a-crs")
+    assert sentinel not in str(caught.value)
+    assert "could not read" in str(caught.value)
+
+
+def test_parquet_type_wrapper_does_not_promote_internal_error_text():
+    from mapsmith import crs_policy
+
+    sentinel = "C:/private/parquet-type-sentinel"
+
+    class BrokenLogical:
+        def to_json(self):
+            raise RuntimeError(sentinel)
+
+    class Column:
+        logical_type = BrokenLogical()
+
+    class Schema:
+        def __len__(self):
+            return 1
+
+        def column(self, index):
+            return Column()
+
+    class Parquet:
+        schema = Schema()
+
+    with pytest.raises(ToolError) as caught:
+        server._invoke_tool(crs_policy._native_parquet_crs_texts, Parquet(), {})
+    assert sentinel not in str(caught.value)
+    assert "could not be read" in str(caught.value)
+
+
+def test_glob_wrapper_does_not_promote_internal_error_text():
+    from mapsmith import sql_policy
+
+    sentinel = "C:/private/glob-sentinel"
+
+    class Connection:
+        def execute(self, *args):
+            raise RuntimeError(sentinel)
+
+    with pytest.raises(ToolError) as caught:
+        server._invoke_tool(sql_policy._expand_paths, "*.parquet", Connection())
+    assert sentinel not in str(caught.value)
+    assert "could not be expanded" in str(caught.value)
+
+
+def test_crs_verdict_does_not_return_internal_error_text(monkeypatch):
+    from mapsmith import crs_policy
+
+    sentinel = "C:/private/crs-verdict-sentinel"
+
+    def fail(value, **kwargs):
+        raise RuntimeError(sentinel)
+
+    monkeypatch.setattr(crs_policy, "parse", fail)
+    crs_policy._verdict.cache_clear()
+    verdict = crs_policy._verdict("not-a-crs")
+    assert verdict is not None
+    assert sentinel not in verdict
+    assert "could not read" in verdict

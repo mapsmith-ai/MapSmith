@@ -17,10 +17,10 @@ from pathlib import Path
 from typing import Any
 
 from . import crs_policy, readers
-from .errors import DomainValueError
+from .errors import DomainRuntimeError, DomainValueError
 
 
-class VerificationError(RuntimeError):
+class VerificationError(DomainRuntimeError):
     """A critical check failed; its structured diagnosis survives the exception."""
 
     def __init__(

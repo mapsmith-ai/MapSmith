@@ -21,7 +21,7 @@ import geopandas as gpd
 import pandas as pd
 
 from .. import datum, grid, limits, readers, verify
-from ..errors import DomainValueError
+from ..errors import DomainImportError, DomainValueError
 from ..provenance import InputRecord, ProvenanceRecord, alignment_decisions, posix_path
 
 VALID_STATS = {
@@ -57,7 +57,7 @@ def _require():
         import exactextract
         import rasterio
     except ImportError as exc:
-        raise ImportError(
+        raise DomainImportError(
             "zonal_statistics requires the raster extra: pip install mapsmith[raster]"
         ) from exc
     return exactextract, rasterio
@@ -73,7 +73,7 @@ def _require_rasterio():
     try:
         import rasterio
     except ImportError as exc:
-        raise ImportError(
+        raise DomainImportError(
             "raster inspection requires the raster extra: pip install mapsmith[raster]"
         ) from exc
     return rasterio

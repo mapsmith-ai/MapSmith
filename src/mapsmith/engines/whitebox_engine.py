@@ -29,7 +29,7 @@ import shapely
 from pyproj import CRS
 
 from .. import crs_policy, grid, limits, readers, verify, workspace
-from ..errors import DomainValueError
+from ..errors import DomainImportError, DomainValueError
 from ..provenance import InputRecord, ProvenanceRecord, alignment_decisions
 from . import interpolation
 
@@ -40,7 +40,7 @@ def _require():
     try:
         import whitebox_workflows as wb
     except ImportError as exc:
-        raise ImportError(
+        raise DomainImportError(
             "terrain/hydrology operations require the whitebox extra: "
             "pip install mapsmith[whitebox]"
         ) from exc

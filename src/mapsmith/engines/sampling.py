@@ -28,7 +28,7 @@ from typing import Any
 import geopandas as gpd
 
 from .. import readers, verify
-from ..errors import DomainValueError
+from ..errors import DomainImportError, DomainValueError
 from ..provenance import InputRecord, ProvenanceRecord, alignment_decisions
 
 #: How a value is read between cell centres.
@@ -64,7 +64,7 @@ def _require_rasterio():
     try:
         import rasterio
     except ImportError as exc:  # pragma: no cover - exercised by the extra guard
-        raise ImportError(
+        raise DomainImportError(
             "This operation needs rasterio: pip install mapsmith[raster]"
         ) from exc
     return rasterio

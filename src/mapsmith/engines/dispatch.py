@@ -15,7 +15,7 @@ from __future__ import annotations
 from enum import Enum
 from functools import cache
 
-from ..errors import DomainValueError
+from ..errors import DomainRuntimeError, DomainValueError
 
 
 class Workload(str, Enum):
@@ -98,7 +98,7 @@ def pick(workload: Workload, requested: str = "auto") -> str:
     engines = available_engines()
     if requested != "auto":
         if not engines.get(requested, False):
-            raise RuntimeError(
+            raise DomainRuntimeError(
                 f"Engine '{requested}' is not available in this installation. "
                 f"Available: {[k for k, v in engines.items() if v]}"
             )
@@ -106,7 +106,7 @@ def pick(workload: Workload, requested: str = "auto") -> str:
     for name in _PREFERENCES[workload]:
         if engines.get(name, False):
             return name
-    raise RuntimeError(f"No engine available for workload {workload}")
+    raise DomainRuntimeError(f"No engine available for workload {workload}")
 
 
 # Extensions that are rasters and nothing else. Formats that can hold either

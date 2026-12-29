@@ -179,6 +179,26 @@ def test_real_client_error_visibility(tool, sentinel, trusted):
     _run(exercise())
 
 
+@pytest.mark.parametrize(
+    ("tool", "sentinel"),
+    [
+        ("run_operation_plan_failure", "C:/not-a-real-place/run-operation-plan-sentinel"),
+        ("execute_plan_failure", "C:/not-a-real-place/execute-plan-sentinel"),
+    ],
+)
+def test_real_client_plan_failures_do_not_expose_engine_details(tool, sentinel):
+    async def exercise():
+        script = ROOT / "tests" / "fixtures" / "mcp_error_server.py"
+        async with Client(_stdio_parameters(script), mode="legacy", read_timeout_seconds=30) as client:
+            result = await client.call_tool(tool, {})
+            assert result.is_error is False
+            serialized = result.model_dump_json(by_alias=True)
+            assert "operation failed" in serialized
+            assert sentinel not in serialized
+
+    _run(exercise())
+
+
 def _raw_initialize(port, extra_headers=None):
     headers = {
         "Accept": "application/json, text/event-stream",

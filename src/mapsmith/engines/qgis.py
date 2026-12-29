@@ -11,7 +11,7 @@ import tempfile
 from typing import Any
 
 from .. import readers, stacks, verify, workspace
-from ..errors import DomainTypeError, DomainValueError
+from ..errors import DomainRuntimeError, DomainTypeError, DomainValueError
 from ..provenance import InputRecord, ProvenanceRecord
 
 ALGORITHMS = {"native:buffer"}
@@ -34,7 +34,7 @@ def process(
         raise DomainValueError("segments must be positive")
     qgis_process = stacks._qgis_process()
     if not qgis_process:
-        raise RuntimeError(
+        raise DomainRuntimeError(
             "qgis_processing needs QGIS with qgis_process installed and discoverable"
         )
     layer = readers.read_vector(input_path)

@@ -14,7 +14,7 @@ import numpy as np
 import shapely
 
 from .. import readers, stacks, verify, workspace
-from ..errors import DomainValueError
+from ..errors import DomainImportError, DomainRuntimeError, DomainValueError
 from ..provenance import InputRecord, ProvenanceRecord
 from . import interpolation
 
@@ -33,7 +33,7 @@ def _rasterio():
     try:
         import rasterio
     except ImportError as exc:
-        raise ImportError(
+        raise DomainImportError(
             "natural_neighbour_interpolation requires the raster extra: "
             "pip install mapsmith[raster]"
         ) from exc
@@ -192,7 +192,7 @@ def natural_neighbour_interpolation(
 
     executable = stacks._saga_cmd()
     if not executable:
-        raise RuntimeError(
+        raise DomainRuntimeError(
             "natural_neighbour_interpolation needs SAGA with saga_cmd installed and "
             "discoverable, either on PATH or bundled with QGIS"
         )

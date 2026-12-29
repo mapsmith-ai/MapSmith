@@ -1,5 +1,6 @@
 """Typed plan DAG: every error code has a closed-form trigger; execution is exact."""
 
+import dataclasses
 import json
 from pathlib import Path
 
@@ -1061,3 +1062,36 @@ def test_an_output_cannot_overwrite_an_input_audit_sidecar(wells, tmp_path, suff
     assert result["executed"] is False
     assert "OUTPUT_OVERWRITES_INPUT" in [item["code"] for item in result["validation"]["errors"]]
     assert sidecar.read_text(encoding="utf-8") == "ORIGINAL INPUT AUDIT"
+
+
+@pytest.mark.parametrize("error_type", [ValueError, TypeError, RuntimeError])
+def test_unexpected_engine_failure_is_publicly_generic_but_audited(
+    wells, tmp_path, monkeypatch, error_type
+):
+    sentinel = f"C:/private/{error_type.__name__}-plan-sentinel"
+
+    def fail(**kwargs):
+        raise error_type(sentinel)
+
+    binding = dataclasses.replace(BINDINGS["buffer_layer"], loader=lambda: fail)
+    monkeypatch.setitem(BINDINGS, "buffer_layer", binding)
+    output = tmp_path / "failed.parquet"
+    plan = make_plan(
+        {
+            "id": "buffer",
+            "operation": "buffer_layer",
+            "arguments": {
+                "input_path": wells,
+                "distance_meters": 10,
+                "output_path": str(output),
+            },
+        }
+    )
+
+    result = execute(plan)
+
+    assert result["executed"] is False
+    assert sentinel not in json.dumps(result)
+    assert "operation failed" in result["failed_step"]["error"]
+    manifest = Path(result["plan_manifest"]).read_text(encoding="utf-8")
+    assert sentinel in manifest

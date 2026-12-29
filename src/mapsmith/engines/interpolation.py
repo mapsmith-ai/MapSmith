@@ -31,7 +31,7 @@ import pandas as pd
 import shapely
 
 from .. import grid, limits, readers, verify
-from ..errors import DomainValueError
+from ..errors import DomainImportError, DomainValueError
 from ..provenance import InputRecord, ProvenanceRecord
 
 #: How many of a layer's field names a refusal quotes. They are the file's, not
@@ -52,7 +52,7 @@ def _require():
         import rasterio
         from rasterio import features
     except ImportError as exc:
-        raise ImportError(
+        raise DomainImportError(
             "tin_interpolation requires the raster extra: pip install mapsmith[raster]"
         ) from exc
     return rasterio, features

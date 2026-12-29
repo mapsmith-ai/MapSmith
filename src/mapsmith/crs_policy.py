@@ -340,8 +340,12 @@ def _catalogue_texts(p: Path, kind: str, path: str) -> tuple[list[str], list[str
                                 every.append(text)
                             if (referenced is None or srs_id in referenced) and text not in texts:
                                 texts.append(text)
+        except DomainValueError as exc:
+            raise DomainValueError(f"{path}: the spatial reference catalogue was refused: {exc}") from exc
         except Exception as exc:  # an SQLite file whose catalogue cannot be read is refused, not passed on
-            raise DomainValueError(f"{path}: its spatial reference catalogue could not be read ({exc}).") from exc
+            raise DomainValueError(
+                f"{path}: its spatial reference catalogue could not be read; refusing to pass it on."
+            ) from exc
     elif kind == "parquet":
         import pyarrow.parquet as pq
 
@@ -354,8 +358,10 @@ def _catalogue_texts(p: Path, kind: str, path: str) -> tuple[list[str], list[str
 
         try:
             texts.extend(_native_parquet_crs_texts(parquet, meta))
-        except ValueError as exc:
-            raise DomainValueError(f"{path}: its coordinate system could not be checked: {exc}") from None
+        except ValueError:
+            raise DomainValueError(
+                f"{path}: its coordinate system could not be checked; refusing to pass it on."
+            ) from None
 
         for key, value in meta.items():
             raw = value.decode("utf-8", "replace")
@@ -396,8 +402,10 @@ def _native_parquet_crs_texts(parquet: Any, meta: dict[bytes, bytes]) -> list[st
     for i in range(len(schema)):
         try:
             logical = json.loads(schema.column(i).logical_type.to_json())
-        except Exception as exc:  # noqa: BLE001 - closed: a type MapSmith cannot read may carry a CRS
-            raise DomainValueError(f"the type of column {i} could not be read ({exc}).") from None
+        except Exception:  # noqa: BLE001 - closed: a type MapSmith cannot read may carry a CRS
+            raise DomainValueError(
+                f"the type of column {i} could not be read; refusing to pass it on."
+            ) from None
         if not isinstance(logical, dict) or str(logical.get("Type", "")).lower() not in ("geometry", "geography"):
             continue
         crs = logical.get("crs")
@@ -578,13 +586,11 @@ def _verdict(text: str, allow_bare_files: bool = True) -> str | None:
         parse(text, allow_bare_files=allow_bare_files)
     except ValueError as exc:
         return str(exc)
-    except Exception as exc:  # noqa: BLE001 - whatever pyproj raises: GDAL may still read what PROJ refused
+    except Exception:  # noqa: BLE001 - whatever pyproj raises: GDAL may still read what PROJ refused
         # Closed, not open: a declared SRS pyproj cannot parse but GDAL can
         # (a WKT with an escape this module did not foresee) would reach
         # GDAL unchecked, and GDAL opens the grid it names.
-        return (
-            f"PROJ could not read it ({exc}), and a coordinate system MapSmith cannot check is not opened."
-        )
+        return "PROJ could not read it, and a coordinate system MapSmith cannot check is not opened."
     return None
 
 

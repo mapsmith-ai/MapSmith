@@ -170,6 +170,18 @@ def test_the_readme_tool_count_matches_the_registered_tools():
     )
 
 
+def test_the_site_tool_count_comes_from_the_registered_boundary():
+    import importlib.util
+
+    from mapsmith import server
+
+    spec = importlib.util.spec_from_file_location("site_build", ROOT / "site" / "build.py")
+    build = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(build)
+
+    assert build._registered_tool_count() == len(asyncio.run(server.mcp.list_tools())) == 30
+
+
 def test_the_roadmap_does_not_list_a_shipped_tool_as_future_work():
     """A roadmap that promises what already runs makes the rest look sloppy."""
     from mapsmith import server
@@ -1137,6 +1149,7 @@ def test_the_site_names_what_main_has_that_the_release_does_not():
     unreleased = changelog.split("## [Unreleased]", 1)[1].split("\n## [", 1)[0]
     leads = re.findall(r"^- \*\*(.+?)\*\*", unreleased, flags=re.MULTILINE | re.DOTALL)
     rendered = build.unreleased_html(changelog, "9.9.9")
+    assert "MCP SDK 2.4.1" in rendered
     if leads:
         assert "is ahead of 9.9.9" in rendered
         assert rendered.count("<li>") == len(leads)

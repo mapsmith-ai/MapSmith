@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Any
 
 from . import readers, verify
-from .errors import DomainValueError
+from .errors import DomainImportError, DomainValueError
 
 MAX_FEATURES = 2000
 MAX_RASTER_PX = 512
@@ -165,7 +165,7 @@ def raster_preview(path: str, max_px: int = MAX_RASTER_PX) -> dict[str, Any]:
         import rasterio
         from rasterio.warp import transform_bounds
     except ImportError as exc:
-        raise ImportError(
+        raise DomainImportError(
             "raster previews require the raster extra: pip install mapsmith[raster]"
         ) from exc
 

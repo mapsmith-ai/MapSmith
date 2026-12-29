@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Any
 
 from .. import crs_policy, limits, verify
+from ..errors import DomainTypeError, DomainValueError
 
 
 class WriteRefused(ValueError):
@@ -115,7 +116,7 @@ def run(spec: dict[str, Any]) -> dict[str, Any]:
                 "spatial_join",
                 number_bytes=feature_count * left_numbers,
             )
-    except ValueError as exc:
+    except (DomainValueError, DomainTypeError) as exc:
         raise WriteRefused(str(exc)) from exc
 
     # From here on, every exception is an ERROR with an audit trail.

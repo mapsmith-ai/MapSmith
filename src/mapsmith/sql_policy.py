@@ -605,11 +605,11 @@ def _check_crs_text(where: str, text: str) -> None:
         # DuckDB Spatial does not expose PROJ search paths: a bare grid name
         # can fall back to the server cwd, so this context accepts no grid file.
         crs_policy.parse(text, allow_bare_files=False)
-    except ValueError as exc:
+    except DomainValueError as exc:
         raise DomainValueError(f"{where}: {exc}") from None
-    except Exception as exc:  # noqa: BLE001 - whatever pyproj raises: what MapSmith cannot read is not passed on
+    except Exception:  # noqa: BLE001 - whatever pyproj raises: what MapSmith cannot read is not passed on
         raise DomainValueError(
-            f"{where}: PROJ could not read the coordinate system {text!r} ({exc}), and one MapSmith "
+            f"{where}: PROJ could not read the coordinate system {text!r}, and one MapSmith "
             "cannot check is not run."
         ) from None
 
@@ -633,8 +633,10 @@ def _expand_paths(path: str, con: Any) -> list[str]:
         return [path]
     try:
         matches = [row[0] for row in con.execute("SELECT file FROM glob(?)", [path]).fetchall()]
-    except Exception as exc:  # noqa: BLE001 - the sandbox refusing the pattern is a refusal here too
-        raise DomainValueError(f"'run_sql': the pattern {path!r} could not be expanded inside the workspace ({exc}).") from None
+    except Exception:  # noqa: BLE001 - the sandbox refusing the pattern is a refusal here too
+        raise DomainValueError(
+            f"'run_sql': the pattern {path!r} could not be expanded inside the workspace."
+        ) from None
     return [str(match) for match in matches]
 
 

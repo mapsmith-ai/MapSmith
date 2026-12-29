@@ -29,6 +29,8 @@ from __future__ import annotations
 from functools import cache
 from typing import Any
 
+from .errors import DomainImportError
+
 MODEL_ID = "minishlab/potion-retrieval-32M"
 # Pinned 2026-08-25 (MIT). Bump deliberately, never implicitly: the golden
 # vectors in tests/test_retrieval.py will fail on any change, on purpose.
@@ -46,7 +48,7 @@ def _require():
         from huggingface_hub import snapshot_download
         from model2vec import StaticModel
     except ImportError as exc:  # pragma: no cover - a dependency, not an extra
-        raise ImportError(
+        raise DomainImportError(
             "model2vec is a dependency of mapsmith and appears not to be installed; "
             "reinstall the package"
         ) from exc

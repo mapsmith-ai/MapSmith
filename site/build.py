@@ -470,6 +470,14 @@ def strip_workdir(manifest: dict, workdir: Path) -> dict:
     return json.loads(text)
 
 
+def _registered_tool_count() -> int:
+    import asyncio
+
+    from mapsmith import server
+
+    return len(asyncio.run(server.mcp.list_tools()))
+
+
 def main(destination: Path) -> int:
     destination.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="mapsmith-site-") as tmp:
@@ -509,9 +517,7 @@ def main(destination: Path) -> int:
     # hits, and a claim on a front page has to be produced the same way a result
     # is. Exposed MCP tools, not catalogue entries: the sentence next to it is
     # about what an agent has to choose between.
-    tool_count = (ROOT / "src" / "mapsmith" / "server.py").read_text(
-        encoding="utf-8"
-    ).count("@mcp.tool(")
+    tool_count = _registered_tool_count()
     # Test *functions*, which is what the page says, and deliberately not what
     # `pytest -q` prints. Parametrisation expands these into more cases (456 at
     # the time of writing against 303 functions), and asking pytest for the

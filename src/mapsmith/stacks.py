@@ -50,7 +50,7 @@ import shutil
 import subprocess
 from typing import Any
 
-from .errors import DomainValueError
+from .errors import DomainRuntimeError, DomainValueError
 
 #: The two the caller can ask for. `opensource` is the default because it needs
 #: no licence and works on every machine MapSmith installs on.
@@ -276,7 +276,7 @@ def esri_run(
     passes the scratch directory it already made inside the workspace.
     """
     if not installed()["esri"]["available"]:
-        raise RuntimeError(
+        raise DomainRuntimeError(
             "ArcGIS Pro was not found on this machine. MapSmith calls what is "
             "installed with your licence; it does not ship or redistribute it."
         )

@@ -282,3 +282,36 @@ def test_the_catalogue_entry_has_two_english_examples_and_no_generic_phrasing():
     for example in entry["examples"]:
         assert example["goal"].isascii(), "public artefacts are in English"
     assert "send the map to a client" not in entry["phrasings"]
+
+
+def test_preview_failure_does_not_disclose_internal_details(tmp_path, monkeypatch):
+    from mapsmith import export
+
+    source = _points(tmp_path / "wells.parquet")
+    sentinel = "C:/private/preview-sentinel"
+
+    def fail(paths):
+        raise RuntimeError(sentinel)
+
+    monkeypatch.setattr(export.preview, "map_preview", fail)
+    result = export.export_package([str(source)], str(tmp_path / "pkg"))
+
+    assert result["warnings"] == ["preview unavailable for wells.parquet"]
+    assert sentinel not in json.dumps(result)
+
+
+def test_lineage_failure_does_not_disclose_internal_details_in_package(tmp_path, monkeypatch):
+    from mapsmith import export, lineage
+
+    source = _points(tmp_path / "wells.parquet")
+    sentinel = "C:/private/lineage-sentinel"
+
+    def fail(path, **kwargs):
+        raise RuntimeError(sentinel)
+
+    monkeypatch.setattr(lineage, "lineage", fail)
+    result = export.export_package([str(source)], str(tmp_path / "pkg"))
+
+    html = Path(result["index_html"]).read_text(encoding="utf-8")
+    assert "lineage unavailable" in html
+    assert sentinel not in html

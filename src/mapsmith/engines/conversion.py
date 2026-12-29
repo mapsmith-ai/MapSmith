@@ -11,7 +11,7 @@ import pandas as pd
 from shapely.geometry import shape
 
 from .. import grid, readers, verify
-from ..errors import DomainValueError
+from ..errors import DomainImportError, DomainValueError
 from ..provenance import InputRecord, ProvenanceRecord
 
 POLYGON_CONNECTIVITIES = {4, 8}
@@ -22,7 +22,7 @@ def _require():
         import rasterio
         from rasterio import features
     except ImportError as exc:
-        raise ImportError(
+        raise DomainImportError(
             "vector/raster conversion requires the raster extra: pip install mapsmith[raster]"
         ) from exc
     return rasterio, features

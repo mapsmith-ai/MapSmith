@@ -21,7 +21,7 @@ from mcp.types import ToolAnnotations
 
 from . import __version__, catalog, crs_policy, jobs, stacks, ui, workspace
 from .engines import dispatch, duckdb_engine, vector
-from .errors import DomainTypeError, DomainValueError
+from .errors import DomainImportError, DomainRuntimeError, DomainTypeError, DomainValueError
 from .plans import Plan
 from .plans.models import RepairRequest
 from .provenance import read_provenance
@@ -92,7 +92,7 @@ def _invoke_tool(fn: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
     try:
         with _TOOL_LOCK:
             return fn(*args, **kwargs)
-    except (DomainValueError, DomainTypeError) as exc:
+    except (DomainValueError, DomainTypeError, DomainRuntimeError, DomainImportError) as exc:
         raise ToolError(str(exc)) from exc
 
 
