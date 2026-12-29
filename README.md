@@ -229,11 +229,9 @@ or from a terminal: `code --add-mcp '{"name":"mapsmith","command":"uvx","args":[
 To check it runs before wiring a client, `uvx mapsmith` starts the server on stdio
 (Ctrl-C to quit) — it speaks MCP, not a CLI, so a silent prompt means it is working.
 
-This page describes **0.15.0**, which is what that command installs. Its
-[release notes](CHANGELOG.md#0150---2026-12-24) add true Sibson natural-neighbour and exact
-Gaussian RBF interpolation, typed-plan table handling, and fixes for GeoParquet metadata,
-null join keys and CRS parsing. On the development branch,
-[Unreleased](CHANGELOG.md#unreleased) lists changes made after that release.
+This page describes **0.16.0**, which is what that command installs. Its
+[release notes](CHANGELOG.md#0160---2026-12-29) migrate the server to MCP SDK 2.4.1, preserve
+legacy and modern clients, and harden error reporting without exposing internal diagnostics.
 `export_map_package` — results delivered as a
 self-contained map artifact: an offline HTML map with the workflow and the verification outcome
 per layer, data for ArcGIS Pro and QGIS, provenance records with no local paths — and extend the
@@ -349,7 +347,7 @@ for it:
 ```json
 {
   "spec_version": "1.0.0-draft.12",
-  "producer": {"name": "mapsmith", "version": "0.15.0"},
+  "producer": {"name": "mapsmith", "version": "0.16.0"},
   "operation": "buffer_layer",
   "parameters": {"distance_meters": 300.0},
   "inputs": [{
