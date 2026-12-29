@@ -12,7 +12,7 @@ import os
 import threading
 from collections.abc import Callable
 from functools import wraps
-from typing import Any
+from typing import Any, Literal
 
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
@@ -22,6 +22,7 @@ from mcp.types import ToolAnnotations
 from . import __version__, catalog, crs_policy, jobs, stacks, ui, workspace
 from .engines import dispatch, duckdb_engine, vector
 from .errors import DomainImportError, DomainRuntimeError, DomainTypeError, DomainValueError
+from .jobs import service as job_service
 from .plans import Plan
 from .plans.models import RepairRequest
 from .provenance import read_provenance
@@ -142,6 +143,96 @@ def _guard(**paths: str) -> None:
         raise DomainValueError(refusal)
 
 
+def _plan_output_paths(plan: Plan) -> list[str]:
+    from .plans.registry import BINDINGS
+
+    outputs = []
+    for step in plan.steps:
+        binding = BINDINGS.get(step.operation)
+        if binding is not None and binding.output_arg:
+            value = step.arguments.get(binding.output_arg)
+            if isinstance(value, str) and value:
+                outputs.append(value)
+    return outputs
+
+
+def _sync_output_paths(operation: str, params: dict[str, Any], args: tuple, chose: str | None) -> list[str]:
+    if operation == "execute_plan" and args:
+        return _plan_output_paths(args[0])
+    if operation == "run_operation" and chose:
+        from .plans.registry import BINDINGS
+
+        binding = BINDINGS.get(chose)
+        value = params.get("arguments", {}).get(binding.output_arg) if binding and binding.output_arg else None
+        return [value] if isinstance(value, str) and value else []
+    value = params.get("output") or params.get("output_dir")
+    return [value] if isinstance(value, str) and value else []
+
+
+def _execution_controls(execution_mode: str, idempotency_key: str | None) -> None:
+    from .jobs.models import JobError
+
+    if execution_mode not in {"sync", "async"}:
+        raise DomainValueError("execution_mode must be 'sync' or 'async'")
+    if execution_mode == "sync" and idempotency_key is not None:
+        raise JobError("IDEMPOTENCY_KEY_SYNC", "idempotency_key is accepted only for async execution")
+
+
+def _invalid_async_result(operation: str, report) -> dict[str, Any]:
+    if operation == "execute_plan":
+        return {
+            "executed": False,
+            "reason": "plan failed validation — nothing was run",
+            "validation": report.model_dump(),
+        }
+    return {
+        "ran": False,
+        "operation": operation,
+        "reason": "plan failed validation — nothing was run",
+        "errors": [
+            {"code": issue.code, "message": issue.message} for issue in report.errors
+        ],
+    }
+
+
+def _enqueue_async(
+    operation: str,
+    plan: Plan,
+    repair: RepairRequest | None,
+    arguments: dict[str, Any] | None,
+    idempotency_key: str | None,
+) -> dict[str, Any]:
+    from .jobs.models import EnqueueRequest
+    from .jobs.service import enqueue, require_durable_config
+    from .plans.validator import validate
+
+    report = validate(plan)
+    if not report.valid:
+        return _invalid_async_result(operation, report)
+    root = workspace.root()
+    namespace = require_durable_config(root)
+    request = (
+        {
+            "plan": plan.model_dump(exclude_none=True),
+            "repair": repair.model_dump() if repair else None,
+        }
+        if operation == "execute_plan"
+        else arguments
+    )
+    accepted = enqueue(
+        EnqueueRequest(
+            namespace=namespace,
+            operation=operation,
+            request=request,
+            idempotency_key=idempotency_key or "",
+            workspace=str(root),
+            output_paths=_plan_output_paths(plan),
+            created_with_version=__version__,
+        )
+    )
+    return {"job_id": str(accepted.job_id), "status": accepted.status.value}
+
+
 def _run(
     operation: str, params: dict[str, Any], fn, *args, chose: str | None = None
 ) -> dict[str, Any]:
@@ -162,7 +253,20 @@ def _run(
     from . import discovery_log
 
     discovery_log.record_run(chose or operation)
-    with jobs.job(operation, params) as (job_id, res):
+    outputs = _sync_output_paths(operation, params, args, chose)
+    durable_outputs = outputs if job_service.durable_enabled() and outputs else None
+    if durable_outputs and workspace.root() is None:
+        from .jobs.models import JobError
+
+        raise JobError(
+            "DURABLE_WORKSPACE_REQUIRED", "durable synchronous writes require MAPSMITH_WORKSPACE"
+        )
+    with jobs.job(
+        operation,
+        params,
+        output_paths=durable_outputs,
+        workspace_path=str(workspace.root()) if workspace.root() is not None else None,
+    ) as (job_id, res):
         result = fn(*args)
         res.update(result)
     result["job_id"] = job_id
@@ -808,7 +912,12 @@ def brief_plan(plan: Plan) -> dict[str, Any]:
 
 
 @_tool(annotations=_WRITER)
-def execute_plan(plan: Plan, repair: RepairRequest | None = None) -> dict[str, Any]:
+def execute_plan(
+    plan: Plan,
+    repair: RepairRequest | None = None,
+    execution_mode: Literal["sync", "async"] = "sync",
+    idempotency_key: str | None = None,
+) -> dict[str, Any]:
     """Validate, then execute a geoprocessing plan step by step.
 
     The plan is re-validated first (an invalid plan runs nothing). Steps run in
@@ -830,6 +939,9 @@ def execute_plan(plan: Plan, repair: RepairRequest | None = None) -> dict[str, A
     or runs the repair for you; every attempt is linked in the manifests and a
     fourth is refused.
     """
+    _execution_controls(execution_mode, idempotency_key)
+    if execution_mode == "async":
+        return _enqueue_async("execute_plan", plan, repair, None, idempotency_key)
     from .plans import execute
 
     return _run(
@@ -839,6 +951,16 @@ def execute_plan(plan: Plan, repair: RepairRequest | None = None) -> dict[str, A
         plan,
         repair,
     )
+
+
+@_tool(annotations=_WRITER)
+def manage_job(action: Literal["get", "cancel"], job_id: str) -> dict[str, Any]:
+    """Read or cancel one durable job without exposing its executable payload."""
+    from .jobs.service import get, public_view, request_cancel, require_durable_config
+
+    namespace = require_durable_config(workspace.root())
+    view = get(namespace, job_id) if action == "get" else request_cancel(namespace, job_id)
+    return public_view(view)
 
 
 @_tool(annotations=_READONLY)
@@ -1053,7 +1175,12 @@ def list_operations(
 
 
 @_tool(annotations=_WRITER)
-def run_operation(operation: str, arguments: dict[str, Any]) -> dict[str, Any]:
+def run_operation(
+    operation: str,
+    arguments: dict[str, Any],
+    execution_mode: Literal["sync", "async"] = "sync",
+    idempotency_key: str | None = None,
+) -> dict[str, Any]:
     """Run ANY catalog operation by name, including the ones with no tool of
     their own — which is most of them, and increasingly so.
 
@@ -1085,6 +1212,9 @@ def run_operation(operation: str, arguments: dict[str, Any]) -> dict[str, Any]:
     # of the catalog and increasingly so, so the audit trail of a product that
     # sells audit trails was thinning with every operation added. Validation
     # failures stay outside it — nothing ran, so there is no job to record.
+    _execution_controls(execution_mode, idempotency_key)
+    if execution_mode == "async":
+        return _enqueue_async(operation, plan, None, arguments, idempotency_key)
     result = _run("run_operation", {"operation": operation, "arguments": arguments},
                   executor.execute, plan, chose=operation)
     if not result.get("executed") and "validation" in result:

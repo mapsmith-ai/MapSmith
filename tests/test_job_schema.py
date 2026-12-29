@@ -33,7 +33,7 @@ def test_migration_creates_schema_and_is_idempotent(postgres_url):
 
     version = migrate(postgres_url)
     assert isinstance(version, SchemaVersion)
-    assert version.version == 1
+    assert version.version == 2
     assert migrate(postgres_url) == version
 
     with psycopg.connect(postgres_url) as conn:
@@ -53,6 +53,31 @@ def test_migration_creates_schema_and_is_idempotent(postgres_url):
         assert "mapsmith_jobs_idempotency_unique" in indexes
         assert "mapsmith_jobs_claimable" in indexes
         assert current_version(conn) == version
+
+
+def test_original_v1_migration_is_upgraded_without_checksum_rewriting(postgres_url):
+    import psycopg
+
+    from mapsmith.jobs.schema import current_version, migrate
+
+    with psycopg.connect(postgres_url) as conn:
+        conn.execute("CREATE TABLE mapsmith_jobs (id UUID PRIMARY KEY)")
+        conn.execute(
+            "CREATE TABLE mapsmith_schema_migrations (version INTEGER PRIMARY KEY, checksum TEXT NOT NULL)"
+        )
+        conn.execute(
+            "INSERT INTO mapsmith_schema_migrations VALUES (1, %s)",
+            ("8fa7f78f71ebc8256d804fff6d4a48f506d26471af3725686e59a82abbe2e429",),
+        )
+
+    migrated = migrate(postgres_url)
+    assert migrated.version == 2
+    with psycopg.connect(postgres_url) as conn:
+        assert conn.execute(
+            "SELECT count(*) FROM information_schema.columns "
+            "WHERE table_name='mapsmith_jobs' AND column_name='workspace'"
+        ).fetchone()[0] == 1
+        assert current_version(conn) == migrated
 
 
 def test_concurrent_migrations_share_one_lock(postgres_url):

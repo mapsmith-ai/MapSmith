@@ -41,6 +41,8 @@ class Binding:
     #: somewhere between one addition and the next, and only a mechanical check
     #: notices.
     list_input_args: tuple[str, ...] = ()
+    #: False for arbitrary SQL and package/directory outputs outside B's publication contract.
+    durable: bool = True
 
 
 def _describe() -> Callable[..., dict[str, Any]]:
@@ -669,6 +671,7 @@ BINDINGS: dict[str, Binding] = {
     "export_map_package": Binding(
         _export_package, (), "output_dir", "raster", ("unknown", ""), "vector",
         list_input_args=("paths",),
+        durable=False,
     ),
     "select_features": Binding(
         _select_features, ("input_path",), "output_path", None, ("same_as", "input_path"), "vector"
@@ -691,7 +694,9 @@ BINDINGS: dict[str, Binding] = {
         _calculate_field, ("input_path",), "output_path", None, ("same_as", "input_path"), "vector"
     ),
     # run_sql reads whatever the query names: inputs are opaque to static analysis.
-    "run_sql": Binding(_run_sql, (), "output_path", None, ("unknown", ""), "vector", ("input_paths",)),
+    "run_sql": Binding(
+        _run_sql, (), "output_path", None, ("unknown", ""), "vector", ("input_paths",), durable=False
+    ),
     "resample_raster": Binding(
         _resample_raster,
         ("input_path",),

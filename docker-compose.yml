@@ -1,20 +1,30 @@
-# Full local stack: MCP server (HTTP) + Postgres job ledger + MinIO.
+# Full local stack: migrated MCP API + durable worker + Postgres.
 # The server also runs standalone (stdio) with zero infrastructure: `uvx mapsmith`.
-# MinIO is scaffolding for the artifact store the job ledger will use: nothing in
-# MapSmith writes to it today.
+# MinIO is unused scaffolding, not the durable artifact store. Durable artifacts use
+# the same /data filesystem in API and worker, with create-only hard links.
 #
 # The HTTP transport has NO AUTHENTICATION yet. This stack binds the port to
 # loopback and confines the server to /data on purpose; if you publish the port
 # or put an ingress in front of it, anyone who can reach it can run every tool
 # on whatever the container can see.
 services:
+  mapsmith-migrate:
+    build: .
+    entrypoint: ["mapsmith-jobs", "migrate"]
+    environment:
+      DATABASE_URL: postgresql://mapsmith:mapsmith@postgres:5432/mapsmith
+    depends_on:
+      postgres:
+        condition: service_healthy
+
   mapsmith:
     build: .
     environment:
       MAPSMITH_TRANSPORT: http
       MAPSMITH_HOST: 0.0.0.0   # inside the container; the port is bound to loopback below
       MAPSMITH_PORT: "8000"
-      MAPSMITH_WORKSPACE: /data   # confine every read and write to the mounted volume
+      MAPSMITH_WORKSPACE: /data
+      MAPSMITH_DURABLE_JOBS: "1"
       DATABASE_URL: postgresql://mapsmith:mapsmith@postgres:5432/mapsmith
     ports:
       - "127.0.0.1:8000:8000"
@@ -23,6 +33,23 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+      mapsmith-migrate:
+        condition: service_completed_successfully
+
+  mapsmith-worker:
+    build: .
+    entrypoint: ["mapsmith-jobs", "worker"]
+    environment:
+      MAPSMITH_WORKSPACE: /data
+      MAPSMITH_DURABLE_JOBS: "1"
+      DATABASE_URL: postgresql://mapsmith:mapsmith@postgres:5432/mapsmith
+    volumes:
+      - ./data:/data
+    depends_on:
+      postgres:
+        condition: service_healthy
+      mapsmith-migrate:
+        condition: service_completed_successfully
 
   postgres:
     image: postgres:17-alpine

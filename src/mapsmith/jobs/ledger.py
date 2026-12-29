@@ -1,8 +1,4 @@
-"""Best-effort synchronous job ledger on Postgres (optional).
-
-Execution stays in-process for synchronous callers. Without DATABASE_URL or psycopg
-this remains a no-op, so local/stdio users need zero infrastructure.
-"""
+"""Best-effort synchronous ledger, with strict reservations in durable mode."""
 
 from __future__ import annotations
 
@@ -41,7 +37,7 @@ def _connect():
         return None
     try:
         return psycopg.connect(url, autocommit=True)
-    except Exception:  # noqa: BLE001 — the ledger must never take the server down
+    except Exception:  # noqa: BLE001 — the legacy ledger must never take the server down
         return None
 
 
@@ -52,16 +48,95 @@ def _ensure_schema(conn) -> None:
         _schema_ready = True
 
 
+def _durable_connection():
+    import psycopg
+
+    url = os.environ.get("DATABASE_URL")
+    if not url:
+        from .models import JobError
+
+        raise JobError("ASYNC_REQUIRES_DATABASE", "durable reservations require DATABASE_URL")
+    return psycopg.connect(url)
+
+
 @contextmanager
-def job(operation: str, params: dict[str, Any]):
-    """Record a tool execution as a durable job row (no-op without DATABASE_URL)."""
+def _durable_job(operation: str, params: dict[str, Any], output_paths: list[str], workspace_path: str):
+    from .artifacts import reserve_outputs
+    from .models import EnqueueRequest, JobError
+    from .schema import current_version
+    from .service import require_durable_config
+
+    conn = _durable_connection()
+    namespace = require_durable_config(workspace_path)
+    job_id = str(uuid.uuid4())
+    try:
+        current_version(conn)
+        conn.execute(
+            "INSERT INTO mapsmith_jobs (id, operation, params, status) VALUES (%s, %s, %s, 'running')",
+            (job_id, operation, json.dumps(redact_secrets(params), default=str)),
+        )
+        reserve_outputs(
+            conn,
+            EnqueueRequest(
+                namespace=namespace,
+                operation=operation,
+                request=params,
+                idempotency_key="",
+                workspace=workspace_path,
+                output_paths=output_paths,
+                created_with_version="durable-sync",
+            ),
+            job_id,
+        )
+        result: dict[str, Any] = {}
+        try:
+            yield job_id, result
+        except Exception as exc:
+            conn.execute(
+                "UPDATE mapsmith_jobs SET status='failed', error=%s, finished_at=now() WHERE id=%s",
+                (redact_secrets(str(exc))[:2000], job_id),
+            )
+            conn.commit()
+            raise
+        conn.execute(
+            "UPDATE mapsmith_jobs SET status='succeeded', artifact=%s, finished_at=now() WHERE id=%s",
+            (result.get("output"), job_id),
+        )
+        conn.commit()
+    except Exception as exc:
+        conn.rollback()
+        if isinstance(exc, JobError):
+            raise
+        import psycopg.errors
+
+        if isinstance(exc, psycopg.errors.UniqueViolation):
+            raise JobError(
+                "OUTPUT_RESERVED", "an output or one of its sidecars is reserved by another job"
+            ) from None
+        raise
+    finally:
+        conn.close()
+
+
+@contextmanager
+def job(
+    operation: str,
+    params: dict[str, Any],
+    *,
+    output_paths: list[str] | None = None,
+    workspace_path: str | None = None,
+):
+    """Record a tool execution, reserving outputs for the whole durable write."""
+    if output_paths is not None:
+        with _durable_job(operation, params, output_paths, workspace_path or "") as durable:
+            yield durable
+        return
     conn = _connect()
     job_id = str(uuid.uuid4())
     if conn is not None:
         _ensure_schema(conn)
         conn.execute(
             "INSERT INTO mapsmith_jobs (id, operation, params) VALUES (%s, %s, %s)",
-            # Credentials must not outlive the call in an unredacted ledger.
             (job_id, operation, json.dumps(redact_secrets(params), default=str)),
         )
     try:
@@ -70,16 +145,14 @@ def job(operation: str, params: dict[str, Any]):
     except Exception as exc:
         if conn is not None:
             conn.execute(
-                "UPDATE mapsmith_jobs SET status='failed', error=%s, finished_at=now() "
-                "WHERE id=%s",
+                "UPDATE mapsmith_jobs SET status='failed', error=%s, finished_at=now() WHERE id=%s",
                 (redact_secrets(str(exc))[:2000], job_id),
             )
             conn.close()
         raise
     if conn is not None:
         conn.execute(
-            "UPDATE mapsmith_jobs SET status='succeeded', artifact=%s, finished_at=now() "
-            "WHERE id=%s",
+            "UPDATE mapsmith_jobs SET status='succeeded', artifact=%s, finished_at=now() WHERE id=%s",
             (result.get("output"), job_id),
         )
         conn.close()

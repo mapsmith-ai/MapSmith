@@ -27,7 +27,6 @@ ALTER TABLE mapsmith_jobs
     ADD COLUMN IF NOT EXISTS request_sha256 TEXT,
     ADD COLUMN IF NOT EXISTS request_version TEXT NOT NULL DEFAULT '0.16.0',
     ADD COLUMN IF NOT EXISTS request JSONB,
-    ADD COLUMN IF NOT EXISTS workspace TEXT NOT NULL DEFAULT '',
     ADD COLUMN IF NOT EXISTS result JSONB,
     ADD COLUMN IF NOT EXISTS diagnostics TEXT,
     ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
@@ -95,11 +94,20 @@ CREATE UNIQUE INDEX IF NOT EXISTS mapsmith_job_outputs_active_unique
 """
 
 
+_V2_SQL = """
+ALTER TABLE mapsmith_jobs
+    ADD COLUMN IF NOT EXISTS workspace TEXT NOT NULL DEFAULT '';
+"""
+
+
 def _checksum(sql: str) -> str:
     return hashlib.sha256(sql.encode("utf-8")).hexdigest()
 
 
-_VERSIONS = (SchemaVersion(1, _checksum(_V1_SQL)),)
+_VERSIONS = (
+    SchemaVersion(1, _checksum(_V1_SQL)),
+    SchemaVersion(2, _checksum(_V2_SQL)),
+)
 _CURRENT = _VERSIONS[-1]
 
 
@@ -157,6 +165,8 @@ def migrate(database_url: str) -> SchemaVersion:
                     continue
                 if migration.version == 1:
                     conn.execute(_V1_SQL)
+                elif migration.version == 2:
+                    conn.execute(_V2_SQL)
                 conn.execute(
                     "INSERT INTO mapsmith_schema_migrations(version, checksum) VALUES (%s, %s)",
                     (migration.version, migration.checksum),

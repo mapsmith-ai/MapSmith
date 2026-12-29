@@ -6,6 +6,10 @@ All notable changes to MapSmith are documented here, in the format of
 
 ## [Unreleased]
 
+### Added
+
+- **Durable asynchronous jobs on PostgreSQL.** `run_operation` and `execute_plan` accept explicit `execution_mode="async"` plus an idempotency key; the new `manage_job(get|cancel)` tool returns normal terminal views without executable payloads or private diagnostics. Versioned migration, fenced leases, heartbeat, bounded retries, spawned attempts and continuous recovery preserve sealed publishing work without rerunning the engine. Outputs publish create-only through same-filesystem hard links, with digest-checked adoption of identical existing bytes and no overwrite fallback. Synchronous durable writers share the same reservations. Compose runs migration, API and worker on one absolute workspace; the RWO Kubernetes example explicitly refuses unproven multi-node use. No exactly-once, multi-tenancy or stable MCP Tasks claim is made.
+
 - Records keep declaring `spec_version` `1.0.0-draft.12`.
 
 ## [0.16.0] - 2026-12-29

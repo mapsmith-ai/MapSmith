@@ -1,4 +1,6 @@
 # MAPSMITH MCP server — example Kubernetes deployment (Streamable HTTP, stateless).
+# Single replica only: this RWO volume is NOT a supported durable multi-node setup.
+# See README.md beside this manifest before enabling durable jobs or adding workers.
 # Always declare resources explicitly: many clusters default containers to tiny
 # limits that silently throttle geoprocessing.
 apiVersion: apps/v1

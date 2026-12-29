@@ -112,7 +112,7 @@ async def _exercise_server(client, mode):
             assert client.session.discover_result is not None
 
     listed = await client.list_tools()
-    assert len(listed.tools) == 30
+    assert len(listed.tools) == 31
     result = await client.call_tool("server_info", {})
     assert result.is_error is False
     payload = result.structured_content

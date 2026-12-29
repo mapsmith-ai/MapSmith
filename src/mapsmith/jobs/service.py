@@ -45,11 +45,20 @@ def _check_eligible(request: EnqueueRequest) -> None:
             raise JobError(
                 "DURABLE_OPERATION_UNSUPPORTED", "a durable plan must declare at least one output"
             )
+        from ..plans.registry import BINDINGS
+
+        for step in request.request.get("plan", {}).get("steps", []):
+            binding = BINDINGS.get(step.get("operation"))
+            if binding is None or binding.output_arg is None or not binding.durable:
+                raise JobError(
+                    "DURABLE_OPERATION_UNSUPPORTED",
+                    f"plan step {step.get('operation')!r} is not eligible for durable execution",
+                )
         return
     from ..plans.registry import BINDINGS
 
     binding = BINDINGS.get(request.operation)
-    if request.operation == "run_sql" or binding is None or binding.output_arg is None:
+    if binding is None or binding.output_arg is None or not binding.durable:
         raise JobError(
             "DURABLE_OPERATION_UNSUPPORTED",
             f"operation {request.operation!r} is not eligible for durable execution",
@@ -117,3 +126,40 @@ def request_cancel(namespace: str, job_id) -> object:
     with _connect() as conn:
         current_version(conn)
         return cancel_job(conn, namespace, parsed)
+
+
+def durable_enabled() -> bool:
+    return os.environ.get("MAPSMITH_DURABLE_JOBS", "").lower() in {"1", "true", "yes"}
+
+
+def require_durable_config(workspace_path) -> str:
+    if not os.environ.get("DATABASE_URL"):
+        raise JobError("ASYNC_REQUIRES_DATABASE", "durable execution requires DATABASE_URL")
+    if not durable_enabled():
+        raise JobError(
+            "DURABLE_JOBS_DISABLED", "set MAPSMITH_DURABLE_JOBS=1 to enable durable execution"
+        )
+    if workspace_path is None:
+        raise JobError(
+            "DURABLE_WORKSPACE_REQUIRED", "durable execution requires MAPSMITH_WORKSPACE"
+        )
+    normalized = os.path.normcase(os.path.normpath(str(workspace_path)))
+    return hashlib.sha256(normalized.encode("utf-8")).hexdigest()[:32]
+
+
+def public_view(view) -> dict:
+    def timestamp(value):
+        return value.isoformat() if value is not None else None
+
+    return {
+        "job_id": str(view.job_id),
+        "status": view.status.value,
+        "attempt": view.attempt,
+        "max_attempts": view.max_attempts,
+        "result": view.result,
+        "error": view.error,
+        "created_at": timestamp(view.created_at),
+        "started_at": timestamp(view.started_at),
+        "finished_at": timestamp(view.finished_at),
+        "retry_at": timestamp(view.retry_at),
+    }

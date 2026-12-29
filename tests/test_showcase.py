@@ -179,7 +179,7 @@ def test_the_site_tool_count_comes_from_the_registered_boundary():
     build = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(build)
 
-    assert build._registered_tool_count() == len(asyncio.run(server.mcp.list_tools())) == 30
+    assert build._registered_tool_count() == len(asyncio.run(server.mcp.list_tools())) == 31
 
 
 def test_the_roadmap_does_not_list_a_shipped_tool_as_future_work():

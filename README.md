@@ -429,7 +429,7 @@ For the **analysis** rather than the step, `run_operation` with `get_lineage` ta
   without the LLM is in there. No AI slop.
 - **The engines compute, the model orchestrates.** Geometry and numbers only ever come
   from deterministic tool executions — never from model output.
-- **85 operations, reached through 30 goal-level tools.** The catalogue is the breadth and
+- **85 operations, reached through 31 goal-level tools.** The catalogue is the breadth and
   the tool list is the choice; it is searchable rather than dumped, because tool-selection
   accuracy degrades once
   a few dozen tools are exposed at once, and fastest when two of them apply to the same
@@ -471,11 +471,44 @@ For the **analysis** rather than the step, `run_operation` with `get_lineage` ta
 | `preview_map` | Interactive in-chat map (MCP Apps) of any datasets, with a provenance card and verification status per layer |
 | `validate_plan` | Statically validate a multi-step plan before running anything: operations, arguments, references, input files, simulated CRS flow |
 | `brief_plan` | Render a project brief only after plan validation, with a declared source for every statement |
-| `execute_plan` | Validate then run a plan step by step, with per-step provenance and a plan-level manifest |
+| `execute_plan` | Validate then run a plan step by step, with per-step provenance and a plan-level manifest; `execution_mode="async"` enqueues it durably |
+| `manage_job` | Read or cancel one durable job by ID; terminal views include the public result, never the executable payload |
 | `get_provenance` | Return the manifest of any MapSmith output: one operation, its inputs and their digests, and what was checked |
 | `list_operations` | Catalog search: narrows on what you declare, then returns the surviving set to choose from (`status: "choose"`) or a ranking by `engine` — BM25, embeddings, or auto; `detail=true` returns parameters and worked examples |
-| `run_operation` | Run any catalog operation by name, including those with no tool of their own; arguments validated against the catalog before anything runs |
+| `run_operation` | Run any catalog operation by name, including those with no tool of their own; arguments validated before execution; eligible writers accept `execution_mode="async"` |
 | `server_info` | Version, license, available engines |
+
+### Durable asynchronous execution
+
+Synchronous execution remains the default and needs no database. For an eligible
+writer, `run_operation` and `execute_plan` accept `execution_mode="async"` and a
+required client `idempotency_key`; they return a job ID. `manage_job(action="get")`
+returns its status and terminal public result, and `action="cancel"` is an
+idempotent cooperative cancellation request. Dedicated tools stay synchronous.
+
+Durable mode is explicit and requires PostgreSQL, a migrated schema and a confined
+workspace shared at the same absolute path by API and worker:
+
+```sh
+export MAPSMITH_DURABLE_JOBS=1
+export MAPSMITH_WORKSPACE=/absolute/shared/data
+export DATABASE_URL=postgresql://user:password@host/mapsmith
+mapsmith-jobs migrate
+mapsmith-jobs worker
+```
+
+`docker compose up --build` runs the migration one-shot, HTTP API and worker with
+that same workspace. Outputs are staged and published create-only through hard
+links; existing different bytes are never replaced. A sealed attempt recovers its
+publication without rerunning the engine. In durable mode synchronous writers use
+the same output reservations, so they cannot bypass an asynchronous job.
+
+This is not exactly-once engine execution, multi-tenancy or an object-store
+adapter. `run_sql`, output-less operations and `export_map_package` are not
+eligible. Cancellation of a native call is bounded by its cooperative checkpoint
+or the worker's grace-and-terminate path. Stable MCP Tasks are a separate roadmap
+increment, not advertised by this interface. The RWO Kubernetes example must not
+be extended to multi-node durable execution; see `deploy/k8s/README.md`.
 
 ### Finding the right operation
 
