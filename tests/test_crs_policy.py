@@ -319,7 +319,7 @@ def test_server_startup_pins_proj_then_confines_cwd_before_mcp(monkeypatch, tmp_
     calls = []
     monkeypatch.setattr(server.crs_policy, "pin_search_paths_under_workspace", lambda: calls.append("pin"))
     monkeypatch.setattr(server.crs_policy, "network_off_under_workspace", lambda: calls.append("network"))
-    monkeypatch.setattr(server.mcp, "run", lambda **kwargs: calls.append("run"))
+    monkeypatch.setattr(server.mcp, "run", lambda **kwargs: calls.append(("run", kwargs)))
     real_confine = server.workspace.confine_working_directory
 
     def recording_confine():
@@ -329,7 +329,7 @@ def test_server_startup_pins_proj_then_confines_cwd_before_mcp(monkeypatch, tmp_
     monkeypatch.setattr(server.workspace, "confine_working_directory", recording_confine)
     server.main()
     assert Path.cwd() == ws
-    assert calls == ["pin", "cwd", "network", "run"]
+    assert calls == ["pin", "cwd", "network", ("run", {"transport": "stdio"})]
 
 
 def test_networking_is_switched_off_under_a_workspace(monkeypatch, tmp_path):

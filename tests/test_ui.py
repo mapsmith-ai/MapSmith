@@ -5,6 +5,7 @@ import json
 import anyio
 import geopandas as gpd
 import pytest
+from mcp.types import CallToolResult
 from shapely.geometry import Point
 
 from mapsmith import ui
@@ -24,7 +25,7 @@ def _run(coro):
 def test_ui_resource_is_registered_with_mcp_app_mimetype():
     resources = _run(mcp.list_resources())
     panel = next(r for r in resources if str(r.uri) == ui.MAP_UI_URI)
-    assert panel.mimeType == "text/html;profile=mcp-app"
+    assert panel.mime_type == "text/html;profile=mcp-app"
     assert panel.meta["ui"]["prefersBorder"] is True
 
 
@@ -54,7 +55,7 @@ def test_preview_map_tool_links_the_panel():
     assert tool.meta["ui"]["resourceUri"] == ui.MAP_UI_URI
     assert tool.meta["ui/resourceUri"] == ui.MAP_UI_URI  # deprecated key kept
     assert "app" in tool.meta["ui"]["visibility"]
-    assert tool.annotations.readOnlyHint is True
+    assert tool.annotations.read_only_hint is True
 
 
 def test_preview_map_returns_structured_content(tmp_path):
@@ -66,9 +67,9 @@ def test_preview_map_returns_structured_content(tmp_path):
     path = tmp_path / "pts.parquet"
     gdf.to_parquet(path)
     result = _run(mcp.call_tool("preview_map", {"paths": [str(path)]}))
-    # FastMCP structured output: (content, structured) tuple or CallToolResult-like
-    structured = result[1] if isinstance(result, tuple) else result
-    payload = structured.get("result", structured) if isinstance(structured, dict) else structured
+    assert isinstance(result, CallToolResult)
+    payload = result.structured_content
+    assert payload is not None
     assert payload["crs"] == "EPSG:4326"
     assert len(payload["layers"]) == 1
     assert payload["layers"][0]["feature_count"] == 2

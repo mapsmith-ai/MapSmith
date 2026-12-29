@@ -11,7 +11,7 @@ from __future__ import annotations
 import os
 from typing import Any
 
-from mcp.server.fastmcp import FastMCP
+from mcp.server.mcpserver import MCPServer
 from mcp.server.transport_security import TransportSecuritySettings
 from mcp.types import ToolAnnotations
 
@@ -55,7 +55,7 @@ def _transport_security() -> TransportSecuritySettings:
     )
 
 
-mcp = FastMCP(
+mcp = MCPServer(
     "mapsmith",
     instructions=(
         "MapSmith is a deterministic geoprocessing toolbox. Geometry and numbers always "
@@ -65,11 +65,7 @@ mcp = FastMCP(
         "is 'planned', say so instead of approximating it with the wrong tool. "
         "Datasets are file paths; GeoParquet is the fast path, GeoPackage also works."
     ),
-    host=_HOST,
-    port=int(os.environ.get("MAPSMITH_PORT", "8000")),
-    stateless_http=_HTTP,
-    json_response=_HTTP,
-    transport_security=_transport_security() if _HTTP else None,
+    version=__version__,
 )
 
 
@@ -1116,7 +1112,18 @@ def main() -> None:
     crs_policy.pin_search_paths_under_workspace()
     workspace.confine_working_directory()
     crs_policy.network_off_under_workspace()
-    mcp.run(transport="streamable-http" if _HTTP else "stdio")
+    if _HTTP:
+        mcp.run(
+            transport="streamable-http",
+            host=_HOST,
+            port=int(os.environ.get("MAPSMITH_PORT", "8000")),
+            streamable_http_path="/mcp",
+            stateless_http=True,
+            json_response=True,
+            transport_security=_transport_security(),
+        )
+    else:
+        mcp.run(transport="stdio")
 
 
 if __name__ == "__main__":

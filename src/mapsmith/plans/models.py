@@ -1,6 +1,6 @@
 """Typed plan models — the wire contract an agent's planner writes against.
 
-FastMCP publishes these pydantic models as the tools' JSON schema, so any MCP
+MCPServer publishes these pydantic models as the tools' JSON schema, so any MCP
 client sees the exact plan grammar. Everything is `extra="forbid"`: a planner
 that invents fields gets a schema error it can act on, not silent acceptance.
 

@@ -135,7 +135,7 @@ def test_the_readme_tool_table_matches_the_registered_tools():
     product that no longer exists."""
     from mapsmith import server
 
-    registered = {t.name for t in server.mcp._tool_manager.list_tools()}
+    registered = {t.name for t in asyncio.run(server.mcp.list_tools())}
     # The table under `## Tools`, and not every table on the page whose first
     # cell is a backticked identifier. That looser reading held while there was
     # only one such table; the first other one -- a two-column table of
@@ -161,7 +161,7 @@ def test_the_readme_tool_count_matches_the_registered_tools():
     twice (the pitch and the limitations), so both have to move together."""
     from mapsmith import server
 
-    registered = len(server.mcp._tool_manager.list_tools())
+    registered = len(asyncio.run(server.mcp.list_tools()))
     text = README.read_text(encoding="utf-8")
     counted = {int(n) for n in re.findall(r"\b(\d+)\s+(?:goal-level\s+)?tools\b", text)}
     wrong = {n for n in counted if n != registered}
@@ -174,7 +174,7 @@ def test_the_roadmap_does_not_list_a_shipped_tool_as_future_work():
     """A roadmap that promises what already runs makes the rest look sloppy."""
     from mapsmith import server
 
-    registered = {t.name for t in server.mcp._tool_manager.list_tools()}
+    registered = {t.name for t in asyncio.run(server.mcp.list_tools())}
     todo = re.findall(r"^- \[ \] (.+)$", README.read_text(encoding="utf-8"), re.MULTILINE)
     shipped_but_promised = {
         name for name in registered for item in todo if re.search(rf"\b{name}\b", item)
@@ -708,7 +708,7 @@ def test_the_site_names_only_tools_that_exist():
     """
     from mapsmith import catalog, server
 
-    known = {t.name for t in server.mcp._tool_manager.list_tools()}
+    known = {t.name for t in asyncio.run(server.mcp.list_tools())}
     known |= {op["name"] for op in catalog.OPERATIONS}
     tables = re.findall(
         r'<table class="tools".*?</table>', SITE_TEMPLATE.read_text(encoding="utf-8"), re.DOTALL
