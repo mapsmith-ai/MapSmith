@@ -300,3 +300,28 @@ _EXTENSION_KEY = re.compile(r"^x-mapsmith:[a-z0-9][a-z0-9_]*$")
 #: of checked against a list of variable names, which would be a list somebody
 #: has to remember to fill in.
 _SETTING_NAME = re.compile(r"^[A-Z][A-Z0-9_]*$")
+
+
+@pytest.fixture()
+def postgres_url():
+    """Isolated schema in a real Postgres; mandatory in CI, explicit locally."""
+    import uuid
+    from urllib.parse import quote
+
+    import psycopg
+
+    base = os.environ.get("MAPSMITH_TEST_DATABASE_URL")
+    if not base:
+        if os.environ.get("CI") == "true":
+            pytest.fail("MAPSMITH_TEST_DATABASE_URL is required in CI")
+        pytest.skip("real Postgres not configured locally")
+    schema = f"job_test_{uuid.uuid4().hex}"
+    with psycopg.connect(base, autocommit=True) as conn:
+        conn.execute(f'CREATE SCHEMA "{schema}"')
+    separator = "&" if "?" in base else "?"
+    url = f"{base}{separator}options={quote(f'-csearch_path={schema}', safe='')}"
+    try:
+        yield url
+    finally:
+        with psycopg.connect(base, autocommit=True) as conn:
+            conn.execute(f'DROP SCHEMA "{schema}" CASCADE')

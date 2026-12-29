@@ -1,35 +1,12 @@
 """Versioned durable-job schema and real migration from the 0.16 ledger."""
 
-import os
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from urllib.parse import quote
 
 import pytest
 
 from mapsmith.jobs.models import JobState, SchemaVersion
-
-
-@pytest.fixture()
-def postgres_url():
-    import psycopg
-
-    base = os.environ.get("MAPSMITH_TEST_DATABASE_URL")
-    if not base:
-        if os.environ.get("CI") == "true":
-            pytest.fail("MAPSMITH_TEST_DATABASE_URL is required in CI")
-        pytest.skip("real Postgres not configured locally")
-    schema = f"job_test_{uuid.uuid4().hex}"
-    with psycopg.connect(base, autocommit=True) as conn:
-        conn.execute(f'CREATE SCHEMA "{schema}"')
-    separator = "&" if "?" in base else "?"
-    url = f"{base}{separator}options={quote(f'-csearch_path={schema}', safe='')}"
-    try:
-        yield url
-    finally:
-        with psycopg.connect(base, autocommit=True) as conn:
-            conn.execute(f'DROP SCHEMA "{schema}" CASCADE')
 
 
 def test_job_states_and_schema_version_are_explicit():
