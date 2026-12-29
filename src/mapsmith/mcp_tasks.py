@@ -21,6 +21,7 @@ from mcp.types import (
 from mcp.types.version import MODERN_PROTOCOL_VERSIONS
 from pydantic import BaseModel, Field, model_validator
 
+from .errors import DomainValueError
 from .jobs.models import JobError, JobState
 
 TASKS_EXTENSION = "io.modelcontextprotocol/tasks"
@@ -66,9 +67,9 @@ class GetStableTaskResult(StableTask):
     @model_validator(mode="after")
     def terminal_payload_is_complete(self):
         if self.status == "completed" and self.result is None:
-            raise ValueError("a completed task requires its ordinary result")
+            raise DomainValueError("a completed task requires its ordinary result")
         if self.status == "failed" and self.error is None:
-            raise ValueError("a failed task requires its JSON-RPC error")
+            raise DomainValueError("a failed task requires its JSON-RPC error")
         return self
 
 
