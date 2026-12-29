@@ -112,6 +112,10 @@ def claim(worker_id, lease_seconds, *, namespace: str | None = None) -> Claim | 
             resume_publishing = bool(
                 attempt_row and attempt_row[0] == "publishing" and attempt_row[1] is not None
             )
+            if not resume_publishing:
+                from .artifacts import seal_is_valid
+
+                resume_publishing = seal_is_valid(workspace, job_id, previous_attempt)
             conn.execute(
                 """
                 UPDATE mapsmith_jobs
@@ -243,7 +247,7 @@ def recover_expired() -> int:
             rows = list(
                 conn.execute(
                     """
-                    SELECT j.id, j.attempt, j.max_attempts, j.cancel_requested_at,
+                    SELECT j.id, j.attempt, j.max_attempts, j.cancel_requested_at, j.workspace,
                            a.phase, a.sealed_at
                     FROM mapsmith_jobs j
                     LEFT JOIN mapsmith_job_attempts a
@@ -254,7 +258,9 @@ def recover_expired() -> int:
                     """
                 )
             )
-            for job_id, attempt, max_attempts, cancelled, phase, sealed_at in rows:
+            from .artifacts import seal_is_valid
+
+            for job_id, attempt, max_attempts, cancelled, workspace, phase, sealed_at in rows:
                 if cancelled is not None:
                     conn.execute(
                         """
@@ -265,7 +271,9 @@ def recover_expired() -> int:
                         """,
                         (job_id,),
                     )
-                elif phase == "publishing" and sealed_at is not None:
+                elif (phase == "publishing" and sealed_at is not None) or seal_is_valid(
+                    workspace, job_id, attempt
+                ):
                     conn.execute(
                         """
                         UPDATE mapsmith_jobs
