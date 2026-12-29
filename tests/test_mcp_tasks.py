@@ -5,15 +5,22 @@ import uuid
 from datetime import UTC, datetime
 from types import SimpleNamespace
 
+import anyio
 import pytest
+from mcp.shared.exceptions import MCPError
 from mcp.types import CLIENT_CAPABILITIES_META_KEY
 from pydantic import ValidationError
 
-from mapsmith.jobs.models import JobState, JobView
+from mapsmith.jobs.models import EnqueueRequest, JobState, JobView
+from mapsmith.jobs.schema import migrate
+from mapsmith.jobs.service import enqueue, require_durable_config
 from mapsmith.mcp_tasks import (
     TASKS_EXTENSION,
     CreateStableTaskResult,
     GetStableTaskResult,
+    MapSmithTasksExtension,
+    TaskIdParams,
+    UpdateTaskParams,
     public_tool_result,
     request_declares_tasks,
     task_view,
@@ -136,3 +143,69 @@ def test_public_tool_result_does_not_execute_the_original_tool():
 
     assert first == second
     assert first["isError"] is False
+
+
+def _capable():
+    return SimpleNamespace(meta={CLIENT_CAPABILITIES_META_KEY: {"extensions": {TASKS_EXTENSION: {}}}})
+
+
+def _accepted_job(postgres_url, tmp_path, monkeypatch):
+    monkeypatch.setenv("DATABASE_URL", postgres_url)
+    monkeypatch.setenv("MAPSMITH_DURABLE_JOBS", "1")
+    monkeypatch.setenv("MAPSMITH_WORKSPACE", str(tmp_path))
+    migrate(postgres_url)
+    output = tmp_path / "out.parquet"
+    request = EnqueueRequest(
+        namespace=require_durable_config(tmp_path),
+        operation="buffer_layer",
+        request={"input_path": "input.parquet", "output_path": str(output)},
+        idempotency_key="task-methods",
+        workspace=str(tmp_path),
+        output_paths=[str(output)],
+        created_with_version="0.17.0",
+    )
+    return enqueue(request)
+
+
+def _params(method, job_id):
+    if method == "update":
+        return UpdateTaskParams(taskId=job_id, inputResponses={"unused": {"action": "accept"}})
+    return TaskIdParams(taskId=job_id)
+
+
+@pytest.mark.parametrize("method", ["get", "update", "cancel"])
+def test_task_methods_require_the_capability(method):
+    extension = MapSmithTasksExtension()
+    with pytest.raises(MCPError) as refused:
+        anyio.run(getattr(extension, method), SimpleNamespace(meta=None), _params(method, str(JOB_ID)))
+    assert refused.value.code == -32021
+    assert refused.value.data["requiredCapabilities"]["extensions"] == {TASKS_EXTENSION: {}}
+
+
+@pytest.mark.parametrize("method", ["get", "update", "cancel"])
+@pytest.mark.parametrize("job_id", ["not-a-uuid", str(uuid.uuid4())])
+def test_task_methods_reject_unknown_ids(method, job_id, postgres_url, tmp_path, monkeypatch):
+    _accepted_job(postgres_url, tmp_path, monkeypatch)
+    extension = MapSmithTasksExtension()
+    with pytest.raises(MCPError) as missing:
+        anyio.run(getattr(extension, method), _capable(), _params(method, job_id))
+    assert missing.value.code == -32602
+
+
+def test_get_update_and_cancel_use_the_durable_job(postgres_url, tmp_path, monkeypatch):
+    accepted = _accepted_job(postgres_url, tmp_path, monkeypatch)
+    extension = MapSmithTasksExtension()
+    job_id = str(accepted.job_id)
+
+    working = anyio.run(extension.get, _capable(), TaskIdParams(taskId=job_id))
+    assert working.status == "working"
+    assert working.task_id == job_id
+
+    acknowledged = anyio.run(extension.update, _capable(), _params("update", job_id))
+    assert acknowledged.result_type == "complete"
+    assert anyio.run(extension.get, _capable(), TaskIdParams(taskId=job_id)).status == "working"
+
+    first = anyio.run(extension.cancel, _capable(), TaskIdParams(taskId=job_id))
+    second = anyio.run(extension.cancel, _capable(), TaskIdParams(taskId=job_id))
+    assert first.result_type == second.result_type == "complete"
+    assert anyio.run(extension.get, _capable(), TaskIdParams(taskId=job_id)).status == "cancelled"

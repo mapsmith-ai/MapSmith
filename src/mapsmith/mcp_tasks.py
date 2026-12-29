@@ -3,20 +3,25 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from typing import Any, Literal
 
 from mcp import Method
+from mcp.server.extension import Extension, MethodBinding
+from mcp.shared.exceptions import MCPError
 from mcp.types import (
     CLIENT_CAPABILITIES_META_KEY,
+    INVALID_PARAMS,
+    MISSING_REQUIRED_CLIENT_CAPABILITY,
     CallToolResult,
     RequestParams,
     Result,
     TextContent,
 )
+from mcp.types.version import MODERN_PROTOCOL_VERSIONS
 from pydantic import BaseModel, Field, model_validator
 
-from .jobs.models import JobState
+from .jobs.models import JobError, JobState
 
 TASKS_EXTENSION = "io.modelcontextprotocol/tasks"
 _TASK_STATUS = Literal["working", "input_required", "completed", "cancelled", "failed"]
@@ -120,3 +125,61 @@ def task_view(view, *, creating=False) -> Result:
         return CreateStableTaskResult(**fields)
     result = public_tool_result(view) if view.status in {JobState.SUCCEEDED, JobState.FAILED} else None
     return GetStableTaskResult(**fields, result=result)
+
+
+def _require_tasks(ctx) -> None:
+    if not request_declares_tasks(ctx):
+        raise MCPError(
+            code=MISSING_REQUIRED_CLIENT_CAPABILITY,
+            message="Missing required client capability",
+            data={"requiredCapabilities": {"extensions": {TASKS_EXTENSION: {}}}},
+        )
+
+
+def _job(job_id: str):
+    from . import workspace
+    from .jobs.service import get, require_durable_config
+
+    try:
+        return get(require_durable_config(workspace.root()), job_id)
+    except JobError as exc:
+        if exc.code == "JOB_NOT_FOUND":
+            raise MCPError(INVALID_PARAMS, "Failed to retrieve task: Task not found") from None
+        raise
+
+
+class MapSmithTasksExtension(Extension):
+    identifier = TASKS_EXTENSION
+
+    def settings(self) -> dict[str, Any]:
+        return {}
+
+    def methods(self) -> Sequence[MethodBinding]:
+        versions = frozenset(MODERN_PROTOCOL_VERSIONS)
+        return (
+            GET_TASK.server_binding(self.get, protocol_versions=versions),
+            UPDATE_TASK.server_binding(self.update, protocol_versions=versions),
+            CANCEL_TASK.server_binding(self.cancel, protocol_versions=versions),
+        )
+
+    async def get(self, ctx, params: TaskIdParams) -> GetStableTaskResult:
+        _require_tasks(ctx)
+        return task_view(_job(params.task_id))
+
+    async def update(self, ctx, params: UpdateTaskParams) -> CompleteResult:
+        _require_tasks(ctx)
+        _job(params.task_id)
+        return CompleteResult()
+
+    async def cancel(self, ctx, params: TaskIdParams) -> CompleteResult:
+        from . import workspace
+        from .jobs.service import request_cancel, require_durable_config
+
+        _require_tasks(ctx)
+        try:
+            request_cancel(require_durable_config(workspace.root()), params.task_id)
+        except JobError as exc:
+            if exc.code == "JOB_NOT_FOUND":
+                raise MCPError(INVALID_PARAMS, "Failed to cancel task: Task not found") from None
+            raise
+        return CompleteResult()
