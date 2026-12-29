@@ -232,6 +232,8 @@ To check it runs before wiring a client, `uvx mapsmith` starts the server on std
 This page describes **0.17.0**, which is what that command installs. Its
 [release notes](CHANGELOG.md#0170---2026-12-29) add durable asynchronous jobs on PostgreSQL,
 with idempotent submission, recovery, cancellation and create-only publication of verified outputs.
+On this development branch, [Unreleased](CHANGELOG.md#unreleased) adds stable MCP Tasks
+(SEP-2663) for those durable jobs.
 `export_map_package` — results delivered as a
 self-contained map artifact: an offline HTML map with the workflow and the verification outcome
 per layer, data for ArcGIS Pro and QGIS, provenance records with no local paths — and extend the

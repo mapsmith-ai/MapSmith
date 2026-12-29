@@ -6,11 +6,13 @@ All notable changes to MapSmith are documented here, in the format of
 
 ## [Unreleased]
 
-## [0.17.0] - 2026-12-29
-
 ### Added
 
 - **Stable MCP Tasks (SEP-2663) for durable execution.** On MCP 2026-07-28, clients declaring `io.modelcontextprotocol/tasks` per request receive a stable task handle for accepted async `run_operation` and `execute_plan` calls. `tasks/get`, `tasks/update` and `tasks/cancel` reuse the PostgreSQL job state, preserve ordinary `CallToolResult` responses and support cooperative cancellation without exposing executable payloads or private diagnostics. Legacy and non-declaring clients keep the existing job contract. No task notifications, task list or `input_required` workflow are advertised.
+
+## [0.17.0] - 2026-12-29
+
+### Added
 
 - **Durable asynchronous jobs on PostgreSQL.** `run_operation` and `execute_plan` accept explicit `execution_mode="async"` plus an idempotency key; the new `manage_job(get|cancel)` tool returns normal terminal views without executable payloads or private diagnostics. Versioned migration, fenced leases, heartbeat, bounded retries, spawned attempts and continuous recovery preserve sealed publishing work without rerunning the engine. Outputs publish create-only through same-filesystem hard links, with digest-checked adoption of identical existing bytes and no overwrite fallback. Synchronous durable writers share the same reservations. Compose runs migration, API and worker on one absolute workspace; the RWO Kubernetes example explicitly refuses unproven multi-node use. No exactly-once or multi-tenancy claim is made.
 
