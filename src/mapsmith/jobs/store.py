@@ -7,7 +7,8 @@ import os
 from .models import Claim, JobError, JobState, JobView, TerminalOutcome
 
 _COLUMNS = """
-id, status, attempt, max_attempts, result, error, created_at, started_at, finished_at, run_at, cancel_requested_at
+id, status, attempt, max_attempts, result, error, created_at, started_at, finished_at, run_at, cancel_requested_at,
+operation, updated_at
 """
 
 
@@ -17,6 +18,7 @@ def _view(row) -> JobView:
         status = JobState.CANCEL_REQUESTED
     return JobView(
         job_id=row[0],
+        operation=row[11],
         status=status,
         attempt=row[2],
         max_attempts=row[3],
@@ -25,6 +27,7 @@ def _view(row) -> JobView:
         created_at=row[6],
         started_at=row[7],
         finished_at=row[8],
+        updated_at=row[12],
         retry_at=row[9],
     )
 

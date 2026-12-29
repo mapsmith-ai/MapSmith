@@ -48,6 +48,7 @@ class EnqueueRequest:
 @dataclass(frozen=True)
 class JobView:
     job_id: object
+    operation: str
     status: JobState
     attempt: int
     max_attempts: int
@@ -56,6 +57,7 @@ class JobView:
     created_at: object
     started_at: object
     finished_at: object
+    updated_at: object
     retry_at: object = None
 
 

@@ -66,6 +66,27 @@ def test_enqueue_replay_and_conflict(postgres_url, tmp_path, monkeypatch):
     assert conflict.value.code == "IDEMPOTENCY_KEY_REUSED"
 
 
+def test_job_view_carries_the_operation_and_update_time(postgres_url, tmp_path, monkeypatch):
+    monkeypatch.setenv("DATABASE_URL", postgres_url)
+    migrate(postgres_url)
+    request = _request(tmp_path)
+    accepted = enqueue(request)
+
+    view = get("test", accepted.job_id)
+    assert view.operation == "buffer_layer"
+    assert view.created_at is not None
+    assert view.updated_at == view.created_at
+
+    import psycopg
+
+    with psycopg.connect(postgres_url) as conn:
+        conn.execute(
+            "UPDATE mapsmith_jobs SET updated_at=updated_at+interval '1 second' WHERE id=%s",
+            (accepted.job_id,),
+        )
+    assert get("test", accepted.job_id).updated_at > view.updated_at
+
+
 def test_unknown_job_has_a_stable_error(postgres_url, monkeypatch):
     monkeypatch.setenv("DATABASE_URL", postgres_url)
     migrate(postgres_url)
