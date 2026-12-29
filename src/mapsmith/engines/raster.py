@@ -21,6 +21,7 @@ import geopandas as gpd
 import pandas as pd
 
 from .. import datum, grid, limits, readers, verify
+from ..errors import DomainValueError
 from ..provenance import InputRecord, ProvenanceRecord, alignment_decisions, posix_path
 
 VALID_STATS = {
@@ -157,18 +158,18 @@ def zonal_statistics(
     )
     unknown = [s for s in ops if s not in VALID_STATS | WEIGHTED_STATS]
     if unknown:
-        raise ValueError(
+        raise DomainValueError(
             f"Unknown statistics {unknown}. Valid: {sorted(VALID_STATS)}, and with "
             f"weights_path {sorted(WEIGHTED_STATS)} (note: 'stdev', not 'std')"
         )
     weighted = [s for s in ops if s in WEIGHTED_STATS]
     if weighted and not weights_path:
-        raise ValueError(
+        raise DomainValueError(
             f"{weighted} need weights_path: a single-band raster of weights on the "
             "same grid as the values (same CRS and cells)."
         )
     if weights_path and not weighted:
-        raise ValueError(
+        raise DomainValueError(
             "weights_path was given and no weighted statistic was asked for, so the "
             f"weights would change nothing. Add one of {sorted(WEIGHTED_STATS)} to "
             "stats, or leave weights_path out."
@@ -176,7 +177,7 @@ def zonal_statistics(
 
     zones = readers.read_vector(zones_path)
     if zones.crs is None:
-        raise ValueError(readers.no_crs_message(
+        raise DomainValueError(readers.no_crs_message(
             zones, f"{zones_path} has no CRS — cannot align zones to the raster."
         ))
     # Lines as zones ran without a word and returned a `count` equal to their
@@ -343,7 +344,7 @@ def _refuse_unaligned_weights(ds: Any, weights: Any, raster_path: str, weights_p
     # the difference into the transform (D-096). Refusing that pair refused two
     # grids that line up.
     if problems:
-        raise ValueError(
+        raise DomainValueError(
             f"Refusing weights {weights_path} for {raster_path}: " + "; ".join(problems) + ". "
             "Weights must sit on the same grid as the values. Bring them there first -- "
             "reproject_raster or resample_raster onto the value raster's grid, choosing "
@@ -368,7 +369,7 @@ def _refuse_negative_weights(exactextract: Any, weights: Any, zones: Any, weight
     )
     negative = [int(i) for i in np.flatnonzero(lowest < 0)]
     if negative:
-        raise ValueError(
+        raise DomainValueError(
             f"Refusing weights {weights_path}: rows {negative[:10]} of the zones layer (from 0) "
             "contain negative weights "
             f"(smallest {float(np.nanmin(lowest)):g}), and a negative weight makes a weighted "
@@ -461,10 +462,10 @@ def resample(
     from rasterio.warp import reproject as warp
 
     if not (resolution > 0 and math.isfinite(resolution)):
-        raise ValueError(f"resolution must be positive and finite, got {resolution}")
+        raise DomainValueError(f"resolution must be positive and finite, got {resolution}")
     valid = INTERPOLATING_RESAMPLING | CATEGORICAL_RESAMPLING | WARP_ONLY_RESAMPLING
     if resampling not in valid:
-        raise ValueError(
+        raise DomainValueError(
             f"resampling must be one of {sorted(valid)}, got {resampling!r}. "
             "There is no default on purpose: interpolating methods (bilinear, cubic, "
             "average) derive values between the ones present, which is right for a "
@@ -474,7 +475,7 @@ def resample(
 
     with rasterio.open(input_path) as src:
         if src.crs is None:
-            raise ValueError(
+            raise DomainValueError(
                 f"{input_path} declares no CRS, so a resolution in its units cannot be "
                 "interpreted. Assign a CRS first."
             )
@@ -788,7 +789,7 @@ def clip_raster(
     frame = readers.read_vector(mask_path)
     with rasterio.open(raster_path) as src:
         if src.crs is None:
-            raise ValueError(
+            raise DomainValueError(
                 f"{raster_path} declares no CRS, so a vector mask cannot be placed "
                 "on it. Assign a CRS first."
             )
@@ -930,21 +931,21 @@ def reclassify(
     for entry in intervals:
         parts = str(entry).split(":")
         if len(parts) != 3:
-            raise ValueError(
+            raise DomainValueError(
                 f"interval {entry!r} must be 'low:high:new', e.g. '0:100:1' "
                 "(low inclusive, high exclusive)"
             )
         try:
             low, high, new = (float(p) for p in parts)
         except ValueError as exc:
-            raise ValueError(f"interval {entry!r} has a non-numeric bound") from exc
+            raise DomainValueError(f"interval {entry!r} has a non-numeric bound") from exc
         if not low < high:
-            raise ValueError(f"interval {entry!r}: low must be less than high")
+            raise DomainValueError(f"interval {entry!r}: low must be less than high")
         parsed.append((low, high, new))
     for i, (low_a, high_a, _) in enumerate(parsed):
         for low_b, high_b, _ in parsed[i + 1:]:
             if low_a < high_b and low_b < high_a:
-                raise ValueError(
+                raise DomainValueError(
                     f"intervals [{low_a}, {high_a}) and [{low_b}, {high_b}) overlap: "
                     "a value in both would take whichever class was listed first, "
                     "which is a coin toss the caller should not have to know about"
@@ -1075,7 +1076,7 @@ def _refuse_unevaluable_expression(expression: str) -> None:
     try:
         tree = ast.parse(expression, mode="eval")
     except SyntaxError as bad:
-        raise ValueError(
+        raise DomainValueError(
             f"expression {expression!r} is not valid arithmetic: {bad.msg}"
         ) from bad
 
@@ -1111,7 +1112,7 @@ def _refuse_unevaluable_expression(expression: str) -> None:
                 and 0 <= exponent.value <= _MAX_EXPONENT
             )
             if not legal:
-                raise ValueError(
+                raise DomainValueError(
                     f"expression {expression!r} raises to a power that is not a "
                     f"plain number between 0 and {_MAX_EXPONENT}. An index that "
                     "squares a band is ordinary; an exponent that is itself an "
@@ -1119,14 +1120,14 @@ def _refuse_unevaluable_expression(expression: str) -> None:
                     "a single pixel is read."
                 )
             continue
-        raise ValueError(
+        raise DomainValueError(
             f"expression {expression!r} contains {type(node).__name__}, which is "
             "not band arithmetic. Only band references (b1, b2, …), numbers, "
             "+ - * / ** and parentheses are evaluated."
         )
 
     if powers > _MAX_POWERS:
-        raise ValueError(
+        raise DomainValueError(
             f"expression {expression!r} uses {powers} exponentiations and at most "
             f"{_MAX_POWERS} are allowed. Chained small powers multiply into a "
             "large one, so the cap is on the count as well as on each exponent."
@@ -1166,7 +1167,7 @@ def band_math(input_path: str, output_path: str, expression: str) -> dict[str, A
     import numpy as np
 
     if not _ALLOWED_EXPRESSION.match(expression):
-        raise ValueError(
+        raise DomainValueError(
             f"expression {expression!r} may only contain band references (b1, b2, …), "
             "numbers, the operators + - * / ** and parentheses. Names, function "
             "calls and attribute access are rejected before the file is opened."
@@ -1174,7 +1175,7 @@ def band_math(input_path: str, output_path: str, expression: str) -> dict[str, A
     _refuse_unevaluable_expression(expression)
     referenced = sorted({int(m) for m in _BAND_REFERENCE.findall(expression)})
     if not referenced:
-        raise ValueError(
+        raise DomainValueError(
             f"expression {expression!r} references no band; write them as b1, b2, …"
         )
 
@@ -1184,7 +1185,7 @@ def band_math(input_path: str, output_path: str, expression: str) -> dict[str, A
         source_registration = grid.registration(src)
         missing = [b for b in referenced if b > src.count]
         if missing:
-            raise ValueError(
+            raise DomainValueError(
                 f"expression references band(s) {missing} but {input_path} has "
                 f"{src.count} band(s)"
             )
@@ -1328,7 +1329,7 @@ def reproject_raster(
 
     valid = INTERPOLATING_RESAMPLING | CATEGORICAL_RESAMPLING | WARP_ONLY_RESAMPLING
     if resampling not in valid:
-        raise ValueError(
+        raise DomainValueError(
             f"resampling must be one of {sorted(valid)}, got {resampling!r}. "
             "There is no default on purpose: interpolating methods (bilinear, cubic, "
             "average) derive values between the ones present, which is right for a "
@@ -1338,7 +1339,7 @@ def reproject_raster(
 
     with rasterio.open(input_path) as src:
         if src.crs is None:
-            raise ValueError(
+            raise DomainValueError(
                 f"{input_path} declares no CRS, so it cannot be reprojected. Assign one "
                 "first: a raster without a CRS has coordinates that mean nothing."
             )
@@ -1363,13 +1364,13 @@ def reproject_raster(
 
         target_checked = crs_policy.parse(target_crs)
         if src.crs is not None and (why := crs_policy.reason_to_refuse_text(src.crs.to_wkt())):
-            raise ValueError(f"{input_path}: the raster's coordinate system is refused: {why}.")
+            raise DomainValueError(f"{input_path}: the raster's coordinate system is refused: {why}.")
         left, bottom, right, top = transform_bounds(
             src.crs, target_checked.to_wkt(), *src.bounds, densify_pts=21
         )
         if resolution is not None:
             if not (resolution > 0 and math.isfinite(resolution)):
-                raise ValueError(
+                raise DomainValueError(
                     f"resolution must be positive and finite, got {resolution}"
                 )
             # Same rule as `resample`, and for the same reason: a caller who
@@ -1588,7 +1589,7 @@ def extract_band(input_path: str, output_path: str, band: int) -> dict[str, Any]
         # "area" without raising, and this writer shipped it.
         source_registration = grid.registration(src)
         if not 1 <= band <= src.count:
-            raise ValueError(
+            raise DomainValueError(
                 f"band must be between 1 and {src.count} for {input_path}, got {band}. "
                 "Bands are 1-based: band 1 is the first. Reading the wrong band returns a "
                 "valid raster of the wrong quantity, so this is refused rather than clamped."
@@ -1670,7 +1671,7 @@ def band_statistics(input_path: str, band: int | None = None) -> dict[str, Any]:
 
     with rasterio.open(input_path) as src:
         if band is not None and not 1 <= band <= src.count:
-            raise ValueError(
+            raise DomainValueError(
                 f"band must be between 1 and {src.count} for {input_path}, got {band}"
             )
         wanted = [band] if band is not None else list(range(1, src.count + 1))
@@ -1737,7 +1738,7 @@ def locate_extreme_cell(
     confident single answer.
     """
     if which not in ("min", "max"):
-        raise ValueError(f"which must be 'min' or 'max', got {which!r}")
+        raise DomainValueError(f"which must be 'min' or 'max', got {which!r}")
     rasterio = _require_rasterio()
     # Two georeferencings and nobody chose: refuse rather than compute
     # from a file the caller did not name (D-059). Returns the manifest
@@ -1749,17 +1750,17 @@ def locate_extreme_cell(
 
     with rasterio.open(input_path) as src:
         if not 1 <= band <= src.count:
-            raise ValueError(
+            raise DomainValueError(
                 f"band must be between 1 and {src.count} for {input_path}, got {band}"
             )
         if src.crs is None:
-            raise ValueError(
+            raise DomainValueError(
                 f"{input_path} has no CRS, so a position in it would be a pair of "
                 "numbers with no ground meaning."
             )
         values = src.read(band, masked=True)
         if values.count() == 0:
-            raise ValueError(
+            raise DomainValueError(
                 f"every cell of band {band} in {input_path} is nodata, so there is "
                 "no lowest or highest value to locate."
             )

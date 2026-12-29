@@ -28,6 +28,7 @@ from typing import Any
 import geopandas as gpd
 
 from .. import readers, verify
+from ..errors import DomainValueError
 from ..provenance import InputRecord, ProvenanceRecord
 
 #: How neighbours are defined. `contiguity` is shared-boundary adjacency, which
@@ -104,7 +105,7 @@ def _weights(
         return neighbours
 
     if distance_band is None or not (math.isfinite(distance_band) and distance_band > 0):
-        raise ValueError(
+        raise DomainValueError(
             "weights='distance_band' needs a positive, finite distance_band: the radius "
             "within which two features count as neighbours."
         )
@@ -124,19 +125,19 @@ def _weights(
 def _prepare(input_path: str, operation: str, *fields: str):
     gdf = readers.read_vector(input_path)
     if gdf.crs is None:
-        raise ValueError(
+        raise DomainValueError(
             readers.no_crs_message(gdf, f"{input_path} has no CRS.")
         )
     for field in fields:
         if field is None:
             continue
         if field not in gdf.columns:
-            raise ValueError(
+            raise DomainValueError(
                 f"{input_path} has no column {field!r}. Columns: "
                 f"{sorted(c for c in gdf.columns if c != gdf.geometry.name)}"
             )
         if gdf[field].isna().any():
-            raise ValueError(
+            raise DomainValueError(
                 f"{gdf[field].isna().sum()} row(s) have no value in {field!r}. A "
                 f"missing value is not a zero, and {operation} would treat it as one."
             )
@@ -179,17 +180,17 @@ def hot_spots(
     lows is not a hot spot, and Gi without the star cannot say that.
     """
     if weights not in WEIGHT_SCHEMES:
-        raise ValueError(
+        raise DomainValueError(
             f"weights must be one of {list(WEIGHT_SCHEMES)}, got {weights!r}. "
             "'contiguity' for administrative areas that share boundaries, "
             "'distance_band' for points or for areas that should reach further."
         )
     if not 0 < alpha < 1:
-        raise ValueError(f"alpha must be between 0 and 1, got {alpha}")
+        raise DomainValueError(f"alpha must be between 0 and 1, got {alpha}")
 
     gdf = _prepare(input_path, "hot_spots", value_field)
     if weights == "distance_band" and gdf.crs.is_geographic:
-        raise ValueError(
+        raise DomainValueError(
             f"{input_path} is in a geographic CRS, so a distance_band of "
             f"{distance_band} would be in DEGREES — a different ground distance at "
             "every latitude. Reproject first."
@@ -197,7 +198,7 @@ def hot_spots(
     values = [float(v) for v in gdf[value_field]]
     n = len(values)
     if n < 3:
-        raise ValueError(
+        raise DomainValueError(
             f"Gi* needs at least 3 features to have a distribution to compare "
             f"against; {input_path} has {n}."
         )
@@ -366,20 +367,20 @@ def smooth_rates(
     many people were actually ill.
     """
     if per <= 0:
-        raise ValueError(f"per must be positive, got {per}")
+        raise DomainValueError(f"per must be positive, got {per}")
     gdf = _prepare(input_path, "smooth_rates", count_field, population_field)
 
     counts = [float(c) for c in gdf[count_field]]
     populations = [float(p) for p in gdf[population_field]]
     if any(p <= 0 for p in populations):
         bad = sum(1 for p in populations if p <= 0)
-        raise ValueError(
+        raise DomainValueError(
             f"{bad} row(s) have a population of zero or less in "
             f"{population_field!r}. A rate needs a denominator; drop those areas or "
             "merge them into a neighbour first (aggregate_to_threshold does that)."
         )
     if any(c < 0 for c in counts):
-        raise ValueError(f"{count_field!r} holds negative counts, which is not a count.")
+        raise DomainValueError(f"{count_field!r} holds negative counts, which is not a count.")
 
     total_count = sum(counts)
     total_population = sum(populations)
@@ -539,11 +540,11 @@ def aggregate_to_threshold(
     island that could not be fixed is exactly the failure this prevents.
     """
     if minimum <= 0:
-        raise ValueError(f"minimum must be positive, got {minimum}")
+        raise DomainValueError(f"minimum must be positive, got {minimum}")
     gdf = _prepare(input_path, "aggregate_to_threshold", count_field)
     n = len(gdf)
     if n == 0:
-        raise ValueError(f"{input_path} is empty.")
+        raise DomainValueError(f"{input_path} is empty.")
 
     neighbourhoods = _weights(gdf, "contiguity", None)
     groups: list[set[int]] = [{i} for i in range(n)]
@@ -577,7 +578,7 @@ def aggregate_to_threshold(
 
     if stranded:
         names = sorted(min(groups[g]) for g in stranded)
-        raise ValueError(
+        raise DomainValueError(
             f"{len(stranded)} area(s) are below the minimum of {minimum} and have no "
             f"neighbour to merge into (feature index {names[:5]}). Publishing them "
             "as they are would be the disclosure this operation exists to prevent, "
@@ -705,7 +706,7 @@ def thin_points(
     so.
     """
     if not (math.isfinite(min_distance) and min_distance > 0):
-        raise ValueError(f"min_distance must be a positive number, got {min_distance}")
+        raise DomainValueError(f"min_distance must be a positive number, got {min_distance}")
     gdf = _prepare(input_path, "thin_points", priority_field)
     readers.refuse_missing_geometry(
         gdf, input_path,
@@ -714,11 +715,11 @@ def thin_points(
     )
     kinds = set(gdf.geom_type.dropna().unique())
     if not kinds <= {"Point", "MultiPoint"}:
-        raise ValueError(
+        raise DomainValueError(
             f"thin_points needs a point layer; {input_path} holds {sorted(kinds)}."
         )
     if gdf.crs.is_geographic:
-        raise ValueError(
+        raise DomainValueError(
             f"{input_path} is in a geographic CRS, so a min_distance of "
             f"{min_distance} would be in DEGREES — about "
             f"{min_distance * 111_000:,.0f} m of latitude and a different distance "
@@ -846,9 +847,9 @@ def cluster_points_by_distance(
     # `not (> 0)` rather than `<= 0`: NaN compares false with everything, so
     # `NaN <= 0` let it through and every point came back a cluster of one.
     if not (math.isfinite(max_distance) and max_distance > 0):
-        raise ValueError(f"max_distance must be a positive number, got {max_distance}")
+        raise DomainValueError(f"max_distance must be a positive number, got {max_distance}")
     if str(output_path).lower().endswith(".shp"):
-        raise ValueError(
+        raise DomainValueError(
             "refusing to write a shapefile: field names are truncated to 10 characters, "
             "so `cluster_size` would arrive as `cluster_si` with nothing saying so. "
             "Write GeoParquet (.parquet) or GeoPackage (.gpkg) instead."
@@ -858,14 +859,14 @@ def cluster_points_by_distance(
     gdf = _prepare(input_path, "cluster_points_by_distance")
     missing = gdf.geometry.isna() | gdf.geometry.is_empty
     if missing.any():
-        raise ValueError(
+        raise DomainValueError(
             f"{input_path} has {int(missing.sum())} feature(s) with no or an empty "
             "geometry. A point with no position belongs to no cluster, and counting it "
             "as a cluster of one would change the answer; remove those features first."
         )
     kinds = set(gdf.geom_type.unique())
     if not kinds <= {"Point", "MultiPoint"}:
-        raise ValueError(
+        raise DomainValueError(
             f"cluster_points_by_distance needs a point layer; {input_path} holds "
             f"{sorted(kinds)}."
         )
@@ -873,12 +874,12 @@ def cluster_points_by_distance(
     # feature with parts 100 km apart would chain two groups that no link joins,
     # and `cluster_size` would count it as one point (found by the geo review).
     if (shapely.get_num_geometries(gdf.geometry.to_numpy()) > 1).any():
-        raise ValueError(
+        raise DomainValueError(
             f"{input_path} has MultiPoint features with more than one part. Each part "
             "is a point to cluster; run explode_layer first so that each is a feature."
         )
     if gdf.crs.is_geographic:
-        raise ValueError(
+        raise DomainValueError(
             f"{input_path} is in a geographic CRS, so a max_distance of "
             f"{max_distance} would be in DEGREES — about "
             f"{max_distance * 111_000:,.0f} m of latitude and a different distance "
@@ -888,7 +889,7 @@ def cluster_points_by_distance(
     # the same name would make that sentence false without a trace in it.
     clashing = sorted({"cluster_id", "cluster_size"} & set(gdf.columns))
     if clashing:
-        raise ValueError(
+        raise DomainValueError(
             f"{input_path} already has column(s) {clashing}, which this operation "
             "would overwrite. Rename them first, so the output cannot silently "
             "replace a value that was in the input."
@@ -1030,7 +1031,7 @@ def _pairs_within(geometries: Any, distance: float) -> Any:
         found = found[:, found[0] < found[1]]
         total += found.shape[1]
         if total > cap:
-            raise ValueError(
+            raise DomainValueError(
                 f"a distance of {distance} joins more than {cap:,} pairs of points in this "
                 f"layer, over this server's limit (after {min(start + _PAIR_BLOCK, len(geometries)):,} "
                 f"of {len(geometries):,} points). Use a smaller distance, or ask the operator "

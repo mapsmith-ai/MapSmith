@@ -28,6 +28,7 @@ from typing import Any
 import geopandas as gpd
 
 from .. import readers, verify
+from ..errors import DomainValueError
 from ..provenance import InputRecord, ProvenanceRecord, alignment_decisions
 
 #: How a value is read between cell centres.
@@ -207,14 +208,14 @@ def sample_raster_at_points(
 
     grid.refuse_ambiguous_georeferencing(raster_path, "sample_raster_at_points")
     if method not in SAMPLING_METHODS:
-        raise ValueError(
+        raise DomainValueError(
             f"method must be one of {list(SAMPLING_METHODS)}, got {method!r}. "
             "'nearest' for class codes, 'bilinear' for a continuous surface."
         )
 
     points = readers.read_vector(points_path)
     if points.crs is None:
-        raise ValueError(
+        raise DomainValueError(
             readers.no_crs_message(
                 points, f"{points_path} has no CRS, so its points cannot be placed "
                 "on the raster."
@@ -227,26 +228,26 @@ def sample_raster_at_points(
     )
     kinds = set(points.geom_type.dropna().unique())
     if not kinds <= {"Point", "MultiPoint"}:
-        raise ValueError(
+        raise DomainValueError(
             f"sample_raster_at_points needs a point layer; {points_path} holds "
             f"{sorted(kinds)}. For polygons use zonal_statistics, which weights "
             "partial pixels instead of reading one."
         )
     if column_name in points.columns:
-        raise ValueError(
+        raise DomainValueError(
             f"the layer already has a column called {column_name!r}; pass a "
             "different column_name rather than overwriting it silently."
         )
 
     with rasterio.open(raster_path) as dataset:
         if band < 1 or band > dataset.count:
-            raise ValueError(
+            raise DomainValueError(
                 f"band {band} does not exist: {raster_path} has {dataset.count}. "
                 "Bands are 1-based."
             )
         raster_crs = dataset.crs
         if raster_crs is None:
-            raise ValueError(
+            raise DomainValueError(
                 f"{raster_path} declares no CRS, so points cannot be placed on it. "
                 "Assign one first."
             )
@@ -380,25 +381,25 @@ def elevation_profile(
     # `not (x > 0)` rather than `x <= 0`: NaN fails every comparison, so the
     # second form let it through, and infinity is refused beside it.
     if not (spacing > 0) or math.isinf(spacing):
-        raise ValueError(f"spacing must be a positive finite length, got {spacing}")
+        raise DomainValueError(f"spacing must be a positive finite length, got {spacing}")
     window = _grade_window(spacing, grade_base_length, grade_threshold_percent)
     if method not in SAMPLING_METHODS:
-        raise ValueError(f"method must be one of {list(SAMPLING_METHODS)}, got {method!r}")
+        raise DomainValueError(f"method must be one of {list(SAMPLING_METHODS)}, got {method!r}")
 
     lines = readers.read_vector(line_path)
     if lines.crs is None:
-        raise ValueError(
+        raise DomainValueError(
             readers.no_crs_message(
                 lines, f"{line_path} has no CRS, so a spacing in its units means nothing."
             )
         )
     kinds = set(lines.geom_type.dropna().unique())
     if not kinds <= {"LineString", "MultiLineString"}:
-        raise ValueError(
+        raise DomainValueError(
             f"elevation_profile needs a line layer; {line_path} holds {sorted(kinds)}."
         )
     if lines.crs.is_geographic:
-        raise ValueError(
+        raise DomainValueError(
             f"{line_path} is in a geographic CRS, so a spacing of {spacing} would be "
             f"{spacing} degrees — about {spacing * 111_000:,.0f} m of latitude, and a "
             "different distance at every longitude. Reproject to a projected CRS "
@@ -417,9 +418,9 @@ def elevation_profile(
     with rasterio.open(raster_path) as dataset:
         raster_crs = dataset.crs
         if raster_crs is None:
-            raise ValueError(f"{raster_path} declares no CRS.")
+            raise DomainValueError(f"{raster_path} declares no CRS.")
         if band < 1 or band > dataset.count:
-            raise ValueError(
+            raise DomainValueError(
                 f"band {band} does not exist: {raster_path} has {dataset.count}."
             )
         parameters: dict[str, Any] = {"spacing": spacing, "method": method, "band": band}
@@ -591,14 +592,14 @@ def _height_scale(line_crs: Any, height_unit: str | None) -> tuple[float, str, b
     unit = axis.unit_name if axis else "unit"
     if height_unit is None:
         if unit != "metre":
-            raise ValueError(
+            raise DomainValueError(
                 f"the line is in {unit!r} and the raster's values state no unit, so a "
                 f"grade needs grade_height_unit, one of {list(HEIGHT_UNITS)}: heights in "
                 f"metres over a run in feet come out 3.28 times too steep."
             )
         return 1.0, unit, True
     if height_unit not in HEIGHT_UNITS:
-        raise ValueError(
+        raise DomainValueError(
             f"grade_height_unit must be one of {list(HEIGHT_UNITS)}, got {height_unit!r}"
         )
     return HEIGHT_UNITS[height_unit] / axis.unit_conversion_factor, unit, False
@@ -612,20 +613,20 @@ def _grade_window(spacing: float, base: float | None, threshold: float | None) -
     """
     if base is None:
         if threshold is not None:
-            raise ValueError(
+            raise DomainValueError(
                 "grade_threshold_percent needs grade_base_length: a gradient is a rise "
                 "over a length, and that length is the caller's to choose."
             )
         return 0
     if not (base > 0) or math.isinf(base):
-        raise ValueError(f"grade_base_length must be a positive finite length, got {base}")
+        raise DomainValueError(f"grade_base_length must be a positive finite length, got {base}")
     if threshold is not None and not math.isfinite(threshold):
         # Measured in the 0.7.0 audit: `abs(g) <= nan` is always false, so a NaN
         # threshold marked the whole line as one stretch above it -- and wrote
         # `NaN` into the manifest, which is not JSON a strict parser accepts.
-        raise ValueError(f"grade_threshold_percent must be a finite number, got {threshold}")
+        raise DomainValueError(f"grade_threshold_percent must be a finite number, got {threshold}")
     if threshold is not None and threshold < 0:
-        raise ValueError(
+        raise DomainValueError(
             f"grade_threshold_percent must not be negative, got {threshold}: it is compared "
             "with the size of the grade, climbing or falling, so a negative one would mark "
             "every window of every line."
@@ -633,7 +634,7 @@ def _grade_window(spacing: float, base: float | None, threshold: float | None) -
     steps = base / spacing
     whole = round(steps)
     if whole < 1 or abs(steps - whole) > 1e-9 * max(1.0, steps):
-        raise ValueError(
+        raise DomainValueError(
             f"grade_base_length {base} is not a whole number of spacing steps ({spacing}): "
             f"the window would not be {base} long. Use a spacing that divides it, such as "
             f"{base / 10:g} for ten points per window."
@@ -936,21 +937,21 @@ def line_of_sight(
     with rasterio.open(raster_path) as dataset:
         crs = dataset.crs
         if crs is None:
-            raise ValueError(f"{raster_path} declares no CRS.")
+            raise DomainValueError(f"{raster_path} declares no CRS.")
         if crs.is_geographic:
-            raise ValueError(
+            raise DomainValueError(
                 f"{raster_path} is in a geographic CRS, so the distance between the "
                 "two positions would be in degrees and the sight line would compare "
                 "a height in metres against a run in degrees. Reproject first."
             )
         if band < 1 or band > dataset.count:
-            raise ValueError(
+            raise DomainValueError(
                 f"band {band} does not exist: {raster_path} has {dataset.count}."
             )
 
         run = math.hypot(target_x - observer_x, target_y - observer_y)
         if run == 0:
-            raise ValueError(
+            raise DomainValueError(
                 "the observer and the target are at the same position, so there is "
                 "no sight line to check."
             )
@@ -961,14 +962,14 @@ def line_of_sight(
         cell = min(abs(dataset.transform.a), abs(dataset.transform.e))
         steps = samples if samples is not None else max(2, math.ceil(run / cell) + 1)
         if steps < 2:
-            raise ValueError(f"samples must be at least 2, got {samples}")
+            raise DomainValueError(f"samples must be at least 2, got {samples}")
 
         xs = [observer_x + (target_x - observer_x) * i / (steps - 1) for i in range(steps)]
         ys = [observer_y + (target_y - observer_y) * i / (steps - 1) for i in range(steps)]
         ground = _read_at(dataset, band, xs, ys, "bilinear")
 
     if ground[0] is None or ground[-1] is None:
-        raise ValueError(
+        raise DomainValueError(
             "the observer or the target is outside the raster or on nodata, so "
             "there is no ground elevation to stand on."
         )

@@ -10,6 +10,7 @@ from __future__ import annotations
 from typing import Any
 
 from .. import catalog
+from ..errors import DomainValueError
 from .models import Plan
 from .registry import BINDINGS
 from .validator import validate as validate_plan
@@ -19,7 +20,7 @@ SOURCE_KINDS = {"operation", "parameter", "validation", "engine", "install"}
 
 def statement(text: str, kind: str, ref: str) -> dict[str, Any]:
     if kind not in SOURCE_KINDS or not text or not ref:
-        raise ValueError("a brief statement needs text and a valid source")
+        raise DomainValueError("a brief statement needs text and a valid source")
     return {"text": text, "source": {"kind": kind, "ref": ref}}
 
 
@@ -33,7 +34,7 @@ def render(plan: Plan) -> dict[str, Any]:
 
     checked = validate_plan(plan)
     if not checked.valid:
-        raise ValueError("an invalid plan has no project brief")
+        raise DomainValueError("an invalid plan has no project brief")
     steps = []
     decisions = []
     for step in plan.steps:
@@ -122,7 +123,7 @@ def engine_requirements(plan: Plan) -> list[dict[str, Any]]:
 def assert_traced(brief: dict[str, Any], plan: Plan | None = None) -> None:
     """Check sources and, when given the plan, the complete canonical rendering."""
     if plan is not None and brief != render(plan):
-        raise ValueError("brief does not match the validated plan and its declared sources")
+        raise DomainValueError("brief does not match the validated plan and its declared sources")
 
     def walk(value: Any, path: str) -> None:
         if isinstance(value, dict):
@@ -130,14 +131,14 @@ def assert_traced(brief: dict[str, Any], plan: Plan | None = None) -> None:
                 source = value.get("source") or {}
                 kind, ref = source.get("kind"), source.get("ref")
                 if kind not in SOURCE_KINDS or not ref:
-                    raise ValueError(f"untracked brief statement at {path}")
+                    raise DomainValueError(f"untracked brief statement at {path}")
                 if kind == "operation":
                     operation(ref)
                 elif kind == "parameter":
                     operation_name, parameter_name = ref.split(".", 1)
                     entry = operation(operation_name)
                     if not any(param["name"] == parameter_name for param in entry.get("parameters", [])):
-                        raise ValueError(f"unknown parameter reference {ref}")
+                        raise DomainValueError(f"unknown parameter reference {ref}")
             for key, item in value.items():
                 walk(item, f"{path}.{key}")
         elif isinstance(value, list):

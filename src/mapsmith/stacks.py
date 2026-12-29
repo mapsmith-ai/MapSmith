@@ -50,6 +50,8 @@ import shutil
 import subprocess
 from typing import Any
 
+from .errors import DomainValueError
+
 #: The two the caller can ask for. `opensource` is the default because it needs
 #: no licence and works on every machine MapSmith installs on.
 STACKS = ("opensource", "esri")
@@ -84,7 +86,7 @@ def requested() -> str:
     """
     asked = (os.environ.get("MAPSMITH_STACK") or DEFAULT_STACK).strip().lower()
     if asked not in STACKS:
-        raise ValueError(
+        raise DomainValueError(
             f"MAPSMITH_STACK is {asked!r}; it must be one of {list(STACKS)}. "
             "Leaving it unset selects 'opensource', which needs no licence."
         )

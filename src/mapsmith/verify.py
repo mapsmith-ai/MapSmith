@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any
 
 from . import crs_policy, readers
+from .errors import DomainValueError
 
 
 class VerificationError(RuntimeError):
@@ -389,7 +390,7 @@ def verify_vector_output(
 ) -> list[Check]:
     """Run postcondition checks on a vector output. Returns all checks (pass and fail)."""
     if on_empty not in ("ignore", "warn", "fail"):
-        raise ValueError(f"on_empty must be ignore/warn/fail, got {on_empty!r}")
+        raise DomainValueError(f"on_empty must be ignore/warn/fail, got {on_empty!r}")
     checks: list[Check] = []
     gdf = _read_vector(output_path)
 
@@ -570,19 +571,19 @@ def _repair_invalid_geometry(output_path: str) -> str:
     path = Path(output_path)
     suffix = path.suffix.lower()
     if suffix not in (".parquet", ".gpkg"):
-        raise ValueError(
+        raise DomainValueError(
             f"'{suffix or path.name}' is not a single-file format: rewriting it "
             "cannot be made atomic, so the repair was skipped rather than risk "
             "the output. Convert to GeoParquet or fix the geometry upstream."
         )
     layers = _gpkg_layers(output_path) if suffix == ".gpkg" else []
     if layers is None:
-        raise ValueError(
+        raise DomainValueError(
             f"the layers of {path.name} could not be listed, so rewriting it "
             "could drop layers this operation never read; repair skipped."
         )
     if len(layers) > 1:
-        raise ValueError(
+        raise DomainValueError(
             f"{path.name} holds {len(layers)} layers ({', '.join(layers)}): "
             "repairing it would rewrite the whole container and drop the layers "
             "this operation did not write. Write the output to its own file "

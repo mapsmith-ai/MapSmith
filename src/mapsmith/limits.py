@@ -18,6 +18,8 @@ import math
 import os
 from collections.abc import Iterable
 
+from .errors import DomainValueError
+
 MAX_SAMPLES_ENV = "MAPSMITH_MAX_SAMPLES"
 
 #: About two minutes and a few hundred megabytes of sampling, from the measured
@@ -45,9 +47,9 @@ def _whole_number_setting(name: str, default: int) -> int:
     try:
         value = int(raw)
     except ValueError as exc:
-        raise ValueError(f"{name} must be a whole number, got {raw!r}") from exc
+        raise DomainValueError(f"{name} must be a whole number, got {raw!r}") from exc
     if value < 1:
-        raise ValueError(f"{name} must be at least 1, got {value}")
+        raise DomainValueError(f"{name} must be at least 1, got {value}")
     return value
 
 
@@ -108,7 +110,7 @@ def refuse_too_large_rbf_system(
     neighbour_cap = max_rbf_neighbours()
     matrix_bytes = local * local * 8
     if local > neighbour_cap:
-        raise ValueError(
+        raise DomainValueError(
             f"{operation} can build a {local}x{local} kernel "
             f"({math.ceil(matrix_bytes / 1e6):,} MB before solver temporaries), over "
             f"this server's limit of {neighbour_cap:,} neighbours. Use fewer local "
@@ -117,7 +119,7 @@ def refuse_too_large_rbf_system(
     work = cells * local**3
     work_cap = max_rbf_solve_work()
     if work > work_cap:
-        raise ValueError(
+        raise DomainValueError(
             f"{operation} would solve about {work:,} dense-kernel work units over "
             f"{cells:,} cells at {local} neighbours, over this server's limit of "
             f"{work_cap:,}. Use a larger cell size or fewer local samples, or ask "
@@ -217,7 +219,7 @@ def refuse_too_costly_a_read(
             else ""
         )
         megabytes = math.ceil(estimate / 1e6)
-        raise ValueError(
+        raise DomainValueError(
             f"{path} holds {rows:,} rows{values} in {bytes_on_disk:,} bytes on disk. "
             f"Reading it is estimated to take {megabytes:,} MB"
             + ("" if complete else " or more")
@@ -264,7 +266,7 @@ def refuse_too_costly_a_write(
         and value_bytes >= 0
         and number_bytes >= 0
     ):
-        raise ValueError(
+        raise DomainValueError(
             f"{operation}'s output to {path} cannot be priced: the estimate "
             f"came out at {rows:,} rows of {value_bytes:,.0f} value bytes and "
             f"{number_bytes:,.0f} number bytes, which is not a possible size. "
@@ -273,7 +275,7 @@ def refuse_too_costly_a_write(
     allowance = input_memory_allowance(bytes_on_disk)
     estimate = estimated_read_memory(rows, int(value_bytes), int(number_bytes))
     if estimate > allowance:
-        raise ValueError(
+        raise DomainValueError(
             f"{operation} would write {'about' if complete else 'at least'} {rows:,} "
             f"rows to {path}, and reading "
             f"that output back to verify it is estimated to take "
@@ -300,7 +302,7 @@ def refuse_too_costly_a_hold(costs: list[tuple[int, int]], operation: str) -> No
     total_disk = sum(disk for _, disk in costs)
     allowance = input_memory_allowance(total_disk)
     if total_estimate > allowance:
-        raise ValueError(
+        raise DomainValueError(
             f"{operation} holds all its {len(costs)} inputs at once: their reads "
             f"are estimated at {math.ceil(total_estimate / 1e6):,} MB together, "
             f"over this server's limit of {math.floor(allowance / 1e6):,} MB for "
@@ -317,7 +319,7 @@ def refuse_too_many_points(count: int, operation: str) -> None:
     """Refuse a triangulation over more locations than the operator allows."""
     cap = max_triangulation_points()
     if count > cap:
-        raise ValueError(
+        raise DomainValueError(
             f"{operation} over {count:,} distinct locations is over this server's "
             f"limit of {cap:,}: triangulating grows faster than the points do. Thin "
             f"them with thin_points first, or ask the operator to raise "
@@ -335,7 +337,7 @@ def refuse_too_many_coordinates(count: int, operation: str) -> None:
     """
     cap = max_samples()
     if count > cap:
-        raise ValueError(
+        raise DomainValueError(
             f"{operation} was given {count:,} coordinates, over this server's limit "
             f"of {cap:,}. Thin the points first, or ask the operator to raise "
             f"{MAX_SAMPLES_ENV}: it is a setting of the server, not an argument of "
@@ -377,7 +379,7 @@ def refuse_too_much_search(
     work = max(reached, wanted, stacked)
     cap = SEARCH_WORK_PER_SAMPLE * max_samples()
     if not math.isfinite(work) or work > cap:
-        raise ValueError(
+        raise DomainValueError(
             f"{operation} with radius={radius} and min_points={min_points} over "
             f"{cells:,} cells and {points:,} points"
             + (f", {coincident:,} of them at one location," if coincident > 1 else "")
@@ -411,7 +413,7 @@ def refuse_too_many_cells(
     # one of 1e-300 would print a count a hundred digits long.
     across, down = width / cell_size, height / cell_size
     if not (math.isfinite(across) and math.isfinite(down)) or (across + 1) * (down + 1) > 1e15:
-        raise ValueError(
+        raise DomainValueError(
             f"{operation} with a cell size of {cell_size} over an extent of "
             f"{width:g} x {height:g} would produce more than a million billion cells, "
             f"over this server's limit of {cap:,}. Use a larger cell size."
@@ -420,7 +422,7 @@ def refuse_too_many_cells(
     rows = math.floor(down) + 1
     expected = columns * rows
     if expected > cap:
-        raise ValueError(
+        raise DomainValueError(
             f"{operation} with a cell size of {cell_size} over an extent of "
             f"{width:g} x {height:g} would produce about {expected:,} cells "
             f"({columns:,} x {rows:,}), over this server's limit of {cap:,}. Use a "
@@ -440,7 +442,7 @@ def refuse_too_many_samples(lengths: Iterable[float], spacing: float, operation:
     expected = sum(math.floor(length / spacing) + 2 for length in lengths if length > 0)
     cap = max_samples()
     if expected > cap:
-        raise ValueError(
+        raise DomainValueError(
             f"{operation} with a spacing of {spacing} would produce about {expected:,} "
             f"points, over this server's limit of {cap:,}. Use a larger spacing, or ask "
             f"the operator to raise {MAX_SAMPLES_ENV}: it is a setting of the server, "

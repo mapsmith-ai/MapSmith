@@ -31,6 +31,7 @@ from pathlib import Path
 from typing import Any
 
 from . import preview, readers, verify
+from .errors import DomainValueError
 from .provenance import InputRecord, ProvenanceRecord, dataset_sha256, read_provenance
 
 _OTHER_RASTER_EXTENSIONS = (".img", ".asc", ".nc", ".vrt", ".jp2", ".png", ".jpg", ".jpeg")
@@ -199,7 +200,7 @@ def _measure_conversion_losses(frame: Any, produced: Path, mapping: dict[str, st
         if source_dtype.startswith(("int", "Int")) and dest_dtype.startswith(("float", "Float")):
             for value in frame[column].dropna():
                 if int(float(value)) != int(value):
-                    raise ValueError(
+                    raise DomainValueError(
                         f"the field {column!r} holds the integer {value}, which this "
                         f"writer stores as Float64 and reads back as {float(value)!r} — "
                         "a silent numeric change, not a declared loss. Refused: export "
@@ -211,7 +212,7 @@ def _measure_conversion_losses(frame: Any, produced: Path, mapping: dict[str, st
 def _preflight(paths: list[str], output_dir: str, vector_format: str) -> None:
     """Everything that could overwrite or collide, refused before any write."""
     if not paths:
-        raise ValueError("pass at least one dataset path to export")
+        raise DomainValueError("pass at least one dataset path to export")
     out = Path(output_dir)
     # Re-exporting into an existing package is legitimate (the previous one is
     # this tool's own output), but a linked directory is not: the writes would
@@ -220,7 +221,7 @@ def _preflight(paths: list[str], output_dir: str, vector_format: str) -> None:
 
     for candidate in (out, out / "data", out / "manifests"):
         if _is_link(candidate):
-            raise ValueError(
+            raise DomainValueError(
                 f"{candidate} is a symlink or a junction: an export writes only "
                 "into real directories, never through a link to somewhere else."
             )
@@ -229,29 +230,29 @@ def _preflight(paths: list[str], output_dir: str, vector_format: str) -> None:
     for path in paths:
         source = Path(path).resolve()
         if source == resolved_out or resolved_out in source.parents:
-            raise ValueError(
+            raise DomainValueError(
                 f"the input {path!r} sits inside the package directory: exporting "
                 "it there could rewrite the input itself. Choose another output_dir."
             )
         if source.is_dir() and source in resolved_out.parents:
-            raise ValueError(
+            raise DomainValueError(
                 f"the output directory is inside the input container {path!r}; refused."
             )
         lower = path.lower()
         if lower.endswith((".tif", ".tiff")):
             name = Path(path).name
         elif lower.endswith(_OTHER_RASTER_EXTENSIONS):
-            raise ValueError(
+            raise DomainValueError(
                 f"cannot export {path!r}: this increment copies GeoTIFF rasters "
                 "(.tif). Convert the raster to GeoTIFF first, then export it."
             )
         else:
             extension = {"gpkg": ".gpkg", "filegdb": ".gdb", "shp": ".shp"}.get(vector_format)
             if extension is None:
-                raise ValueError(f"vector_format must be gpkg, filegdb or shp, got {vector_format!r}")
+                raise DomainValueError(f"vector_format must be gpkg, filegdb or shp, got {vector_format!r}")
             name = f"{Path(path).stem}{extension}"
         if name in seen:
-            raise ValueError(
+            raise DomainValueError(
                 f"two inputs would be written under the same name {name!r} "
                 f"({seen[name]!r} and {path!r}): the second would overwrite the "
                 "first and the index would describe bytes that are no longer "
@@ -389,7 +390,7 @@ def export_package(
             from .engines import vector
 
             if verify.probe_crs(path) == verify.UNKNOWN_CRS:
-                raise ValueError(
+                raise DomainValueError(
                     f"cannot export {path!r}: the layer has no declared coordinate "
                     "system (CRS). MapSmith does not deliver data whose "
                     "georeferencing is unknown — inspect it with describe_dataset "

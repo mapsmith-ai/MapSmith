@@ -14,6 +14,7 @@ import numpy as np
 import shapely
 
 from .. import readers, stacks, verify, workspace
+from ..errors import DomainValueError
 from ..provenance import InputRecord, ProvenanceRecord
 from . import interpolation
 
@@ -149,12 +150,12 @@ def natural_neighbour_interpolation(
 
     interpolation._refuse_sidecars(output_path)
     if isinstance(cell_size, bool) or not (cell_size > 0 and math.isfinite(cell_size)):
-        raise ValueError(f"cell_size must be positive and finite, got {cell_size}")
+        raise DomainValueError(f"cell_size must be positive and finite, got {cell_size}")
     if not field_name or not str(field_name).strip():
-        raise ValueError("field_name is required: name the attribute to interpolate.")
+        raise DomainValueError("field_name is required: name the attribute to interpolate.")
     layer = readers.read_vector(points_path)
     if layer.crs is None:
-        raise ValueError(
+        raise DomainValueError(
             readers.no_crs_message(
                 layer,
                 f"{points_path} declares no CRS, so the natural-neighbour distances "
@@ -163,12 +164,12 @@ def natural_neighbour_interpolation(
         )
     crs = layer.crs
     if crs.is_geographic:
-        raise ValueError(
+        raise DomainValueError(
             "natural_neighbour_interpolation on a geographic CRS would compute "
             "neighbours from distances in degrees. Reproject to a projected CRS first."
         )
     if not crs.is_projected:
-        raise ValueError(
+        raise DomainValueError(
             f"natural_neighbour_interpolation needs a projected CRS, and {points_path} "
             f"is in {verify.crs_label(crs)}, which is neither projected nor geographic."
         )
@@ -183,7 +184,7 @@ def natural_neighbour_interpolation(
     )
     low, high = float(heights.min()), float(heights.max())
     if low <= _SENTINEL_ROUNDING_HIGH and high >= _SENTINEL_ROUNDING_LOW:
-        raise ValueError(
+        raise DomainValueError(
             f"the range of {field_name!r} can round to SAGA's nodata value -99999 "
             "in float32; a valid interpolated cell could become indistinguishable "
             "from nodata. Transform the values to another range first."

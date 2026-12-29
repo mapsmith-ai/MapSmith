@@ -44,6 +44,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from .errors import DomainValueError
+
 #: Where a value sits from the cell's upper-left corner, in cells, as GDAL's
 #: geotransform describes the cell. The same for both registrations: GDAL has
 #: already applied the difference (see the module docstring).
@@ -90,7 +92,7 @@ def registration(dataset: Any) -> str:
             # literal GDAL writes and `preserve` writes back. Answering "area"
             # to either makes `preserve` a silent no-op, which is the
             # fifteen-metres-on-a-30 m-DEM defect this module exists to prevent.
-            raise ValueError(
+            raise DomainValueError(
                 f"registration() got {dataset!r}, which is neither 'area' nor "
                 "'point'. Pass an open dataset, or the string registration() "
                 "returned for one — a path is not an answer, and neither is the "
@@ -98,7 +100,7 @@ def registration(dataset: Any) -> str:
             )
         return kind
     if getattr(dataset, "closed", False):
-        raise ValueError(
+        raise DomainValueError(
             "registration() was asked about a closed raster. Read it inside the "
             "`with` block that opened the input and pass the string on, or the "
             "answer is whatever GDAL returns for a null pointer."
@@ -509,7 +511,7 @@ def refuse_ambiguous_georeferencing(path: str, operation: str) -> dict[str, str]
         # it was georeferenced once, and offered a remedy that would have thrown
         # away the only georeferencing there was.
         return source
-    raise ValueError(
+    raise DomainValueError(
         f"{path} is georeferenced twice and nobody chose: the GeoTIFF's own tags "
         f"say {source['georeferencing_internal_would_give']}, and "
         f"{source['georeferencing_sidecar_present']} beside it says something else. "

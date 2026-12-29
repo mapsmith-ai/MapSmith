@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from .. import workspace
+from ..errors import DomainTypeError, DomainValueError
 from .models import Plan, RepairRequest
 from .registry import BINDINGS
 
@@ -45,12 +46,12 @@ def _load(raw: str) -> tuple[Path, dict[str, Any]]:
         workspace.guard(raw, "previous_manifest")
         path = Path(raw)
         if not path.name.endswith(".plan.json"):
-            raise ValueError("not a plan manifest")
+            raise DomainValueError("not a plan manifest")
         if path.stat().st_size > MAX_PREVIOUS_MANIFEST_BYTES:
-            raise ValueError("plan manifest exceeds the one-megabyte repair limit")
+            raise DomainValueError("plan manifest exceeds the one-megabyte repair limit")
         document = json.loads(path.read_text(encoding="utf-8"))
         if not isinstance(document, dict):
-            raise TypeError("plan manifest is not an object")
+            raise DomainTypeError("plan manifest is not an object")
         return path, document
     except (OSError, ValueError, TypeError, json.JSONDecodeError) as exc:
         raise _invalid(raw, exc) from exc

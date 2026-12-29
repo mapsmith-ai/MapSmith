@@ -43,6 +43,8 @@ import threading
 from pathlib import Path
 from typing import Any
 
+from .errors import DomainValueError
+
 #: PROJ keys whose value is a place to read from. ``+init`` is parsed BEFORE a
 #: CRS object exists, so it is checked on the text as well.
 _FILE_KEYS = ("nadgrids", "geoidgrids", "xy_grids", "z_grids", "grids", "init", "catalog", "file", "model")
@@ -151,11 +153,11 @@ def parse(value: Any, *, allow_bare_files: bool = True) -> Any:
     if isinstance(value, str):
         why = reason_to_refuse_text(value, allow_bare_files=allow_bare_files)
         if why:
-            raise ValueError(f"the coordinate system is refused: {why}.")
+            raise DomainValueError(f"the coordinate system is refused: {why}.")
     crs = value if isinstance(value, CRS) else CRS.from_user_input(value)
     why = reason_to_refuse(crs, allow_bare_files=allow_bare_files)
     if why:
-        raise ValueError(f"the coordinate system is refused: {why}.")
+        raise DomainValueError(f"the coordinate system is refused: {why}.")
     return crs
 
 
@@ -233,7 +235,7 @@ def _srs_id(value: Any) -> int | str:
     text = str(value).strip()
     if re.fullmatch(r"[+-]?\d+", text):
         return int(text)
-    raise ValueError(f"non-integral spatial reference id {value!r}")
+    raise DomainValueError(f"non-integral spatial reference id {value!r}")
 
 
 def _referenced_srs_ids(db: Any) -> set[int | str] | None:
@@ -267,7 +269,7 @@ def _referenced_srs_ids(db: Any) -> set[int | str] | None:
             if row[0] is not None:
                 found.add(_srs_id(row[0]))
                 if len(found) > _MAX_REFERENCED_SRS:
-                    raise ValueError(
+                    raise DomainValueError(
                         f"{_MAX_REFERENCED_SRS + 1} or more referenced coordinate systems, "
                         f"over the limit of {_MAX_REFERENCED_SRS}"
                     )
@@ -298,7 +300,7 @@ def _catalogue_texts(p: Path, kind: str, path: str) -> tuple[list[str], list[str
                 }
                 for name, (table_kind, sql) in kinds.items():
                     if table_kind != "table" or "VIRTUAL" in sql.upper():
-                        raise ValueError(f"{name} is a {table_kind}, not a table")
+                        raise DomainValueError(f"{name} is a {table_kind}, not a table")
                 referenced = _referenced_srs_ids(db)
                 for catalogue, id_column, candidates in (
                     ("gpkg_spatial_ref_sys", "srs_id", ("definition", "definition_12_063")),
@@ -308,7 +310,7 @@ def _catalogue_texts(p: Path, kind: str, path: str) -> tuple[list[str], list[str
                         continue
                     count = db.execute(f"SELECT count(*) FROM {catalogue}").fetchone()[0]
                     if count > _MAX_CATALOGUE_ROWS:
-                        raise ValueError(
+                        raise DomainValueError(
                             f"spatial reference catalogue has {count} rows, over the limit of {_MAX_CATALOGUE_ROWS}"
                         )
                     columns = {row[1].lower() for row in db.execute(f"PRAGMA table_info({catalogue})")}
@@ -325,13 +327,13 @@ def _catalogue_texts(p: Path, kind: str, path: str) -> tuple[list[str], list[str
                                 continue
                             text = str(value)
                             if len(text) > _MAX_SRS_BYTES:
-                                raise ValueError(
+                                raise DomainValueError(
                                     f"a coordinate system has {len(text)} characters, over {_MAX_SRS_BYTES}"
                                 )
                             if text not in every_seen:
                                 total_bytes += len(text)
                                 if total_bytes > _MAX_CATALOGUE_SRS_BYTES:
-                                    raise ValueError(
+                                    raise DomainValueError(
                                         f"catalogue coordinate systems exceed {_MAX_CATALOGUE_SRS_BYTES} characters"
                                     )
                                 every_seen.add(text)
@@ -339,7 +341,7 @@ def _catalogue_texts(p: Path, kind: str, path: str) -> tuple[list[str], list[str
                             if (referenced is None or srs_id in referenced) and text not in texts:
                                 texts.append(text)
         except Exception as exc:  # an SQLite file whose catalogue cannot be read is refused, not passed on
-            raise ValueError(f"{path}: its spatial reference catalogue could not be read ({exc}).") from exc
+            raise DomainValueError(f"{path}: its spatial reference catalogue could not be read ({exc}).") from exc
     elif kind == "parquet":
         import pyarrow.parquet as pq
 
@@ -353,7 +355,7 @@ def _catalogue_texts(p: Path, kind: str, path: str) -> tuple[list[str], list[str
         try:
             texts.extend(_native_parquet_crs_texts(parquet, meta))
         except ValueError as exc:
-            raise ValueError(f"{path}: its coordinate system could not be checked: {exc}") from None
+            raise DomainValueError(f"{path}: its coordinate system could not be checked: {exc}") from None
 
         for key, value in meta.items():
             raw = value.decode("utf-8", "replace")
@@ -395,7 +397,7 @@ def _native_parquet_crs_texts(parquet: Any, meta: dict[bytes, bytes]) -> list[st
         try:
             logical = json.loads(schema.column(i).logical_type.to_json())
         except Exception as exc:  # noqa: BLE001 - closed: a type MapSmith cannot read may carry a CRS
-            raise ValueError(f"the type of column {i} could not be read ({exc}).") from None
+            raise DomainValueError(f"the type of column {i} could not be read ({exc}).") from None
         if not isinstance(logical, dict) or str(logical.get("Type", "")).lower() not in ("geometry", "geography"):
             continue
         crs = logical.get("crs")
@@ -446,11 +448,11 @@ def _aux_srs_texts(aux: Path, path: str) -> list[str]:
 
     raw = srs_sources.read_bounded(aux, _MAX_SRS_BYTES, ".aux.xml")
     if b"<!DOCTYPE" in raw.upper() or b"<!ENTITY" in raw.upper():
-        raise ValueError(f"{path}: its .aux.xml carries a DOCTYPE, which MapSmith does not read.")
+        raise DomainValueError(f"{path}: its .aux.xml carries a DOCTYPE, which MapSmith does not read.")
     try:
         root = ElementTree.fromstring(raw)
     except ElementTree.ParseError as exc:
-        raise ValueError(f"{path}: its .aux.xml could not be read ({exc}).") from None
+        raise DomainValueError(f"{path}: its .aux.xml could not be read ({exc}).") from None
     return [(node.text or "") for node in root.iter("SRS") if (node.text or "").strip()]
 
 
@@ -485,7 +487,7 @@ def refuse_declared_in_file(path: str, *, allow_bare_files: bool = True) -> None
     strict = workspace.root() is not None
     why = _cached_refusal(_fingerprint(path), strict, allow_bare_files)
     if why:
-        raise ValueError(why)
+        raise DomainValueError(why)
 
 
 def _fingerprint(path: str) -> tuple:

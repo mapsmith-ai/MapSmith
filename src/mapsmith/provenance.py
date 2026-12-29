@@ -18,6 +18,7 @@ from pathlib import Path, PurePath
 from typing import Any
 
 from . import __version__, workspace
+from .errors import DomainValueError
 
 # The manifest specification this record targets. MapSmith is one
 # implementation of that format, not its definition: the spec, its schema, a
@@ -333,7 +334,7 @@ def alignment_decisions(
     destination = analysis_crs if moved_to is None else moved_to
     if chosen is not None:
         if len(chosen) != len(sources):
-            raise ValueError("one chosen transformation per moved input, in order")
+            raise DomainValueError("one chosen transformation per moved input, in order")
         shifts = list(chosen)
     else:
         shifts = [datum.default_operation(crs, destination, points) for _, crs, points in sources]
@@ -500,7 +501,7 @@ def _shapefile_member_paths(shp: Path) -> dict[str, Path]:
         for ext in SHAPEFILE_MEMBERS:
             if candidate.name.lower() == stem + ext:
                 if ext in found:
-                    raise ValueError(
+                    raise DomainValueError(
                         f"two files match the {ext} member of {shp.name}: {found[ext].name} "
                         f"and {candidate.name}; the specification forbids choosing one"
                     )

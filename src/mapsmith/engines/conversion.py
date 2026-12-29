@@ -11,6 +11,7 @@ import pandas as pd
 from shapely.geometry import shape
 
 from .. import grid, readers, verify
+from ..errors import DomainValueError
 from ..provenance import InputRecord, ProvenanceRecord
 
 POLYGON_CONNECTIVITIES = {4, 8}
@@ -39,21 +40,21 @@ def rasterize_layer(
     rasterio, features = _require()
     grid.refuse_ambiguous_georeferencing(reference_raster_path, "rasterize_layer")
     if nodata is not None and not math.isfinite(nodata):
-        raise ValueError("nodata must be finite")
+        raise DomainValueError("nodata must be finite")
     if (
         not field_name
         and nodata is not None
         and (nodata != int(nodata) or not 0 <= nodata <= 255)
     ):
-        raise ValueError("a presence mask uses uint8, so nodata must be an integer from 0 to 255")
+        raise DomainValueError("a presence mask uses uint8, so nodata must be an integer from 0 to 255")
     layer = readers.read_vector(input_path)
     if layer.crs is None:
-        raise ValueError(readers.no_crs_message(layer, f"{input_path} has no CRS"))
+        raise DomainValueError(readers.no_crs_message(layer, f"{input_path} has no CRS"))
     with rasterio.open(reference_raster_path) as reference:
         if reference.crs is None:
-            raise ValueError(f"{reference_raster_path} declares no CRS")
+            raise DomainValueError(f"{reference_raster_path} declares no CRS")
         if not verify.same_crs(layer.crs, reference.crs):
-            raise ValueError(
+            raise DomainValueError(
                 "input and reference raster have different CRSs; reproject the vector "
                 "to the reference CRS before rasterizing"
             )
@@ -70,15 +71,15 @@ def rasterize_layer(
     values = None
     if field_name:
         if field_name not in layer.columns:
-            raise ValueError(f"field {field_name!r} is not present in {input_path}")
+            raise DomainValueError(f"field {field_name!r} is not present in {input_path}")
         if not pd.api.types.is_numeric_dtype(layer[field_name].dtype):
-            raise ValueError(f"field {field_name!r} must be numeric to rasterize it")
+            raise DomainValueError(f"field {field_name!r} must be numeric to rasterize it")
         if layer[field_name].isna().any():
-            raise ValueError(f"field {field_name!r} contains null values")
+            raise DomainValueError(f"field {field_name!r} contains null values")
         if pd.api.types.is_integer_dtype(layer[field_name].dtype):
             integers = [int(value) for value in layer[field_name]]
             if any(abs(value) > 2**53 for value in integers):
-                raise ValueError(
+                raise DomainValueError(
                     f"field {field_name!r} contains an integer outside ±2^53, which cannot "
                     "be preserved exactly by rasterize_layer's float64 output"
                 )
@@ -89,11 +90,11 @@ def rasterize_layer(
                 profile["dtype"] = "int32"
         values = [float(value) for value in layer[field_name]]
         if not all(math.isfinite(value) for value in values):
-            raise ValueError(f"field {field_name!r} contains non-finite values")
+            raise DomainValueError(f"field {field_name!r} contains non-finite values")
     if nodata is not None and np.issubdtype(profile["dtype"], np.integer):
         limits = np.iinfo(profile["dtype"])
         if nodata != int(nodata) or not limits.min <= nodata <= limits.max:
-            raise ValueError(
+            raise DomainValueError(
                 f"nodata {nodata} is not exactly representable by the output dtype "
                 f"{profile['dtype']}"
             )
@@ -213,27 +214,27 @@ def polygonize_raster(
     rasterio, features = _require()
     grid.refuse_ambiguous_georeferencing(input_path, "polygonize_raster")
     if connectivity not in POLYGON_CONNECTIVITIES:
-        raise ValueError("connectivity must be 4 or 8")
+        raise DomainValueError("connectivity must be 4 or 8")
     if max_features < 1:
-        raise ValueError("max_features must be positive")
+        raise DomainValueError("max_features must be positive")
     if not field_name or field_name == "geometry":
-        raise ValueError("field_name must be non-empty and different from 'geometry'")
+        raise DomainValueError("field_name must be non-empty and different from 'geometry'")
     with rasterio.open(input_path) as source:
         if source.crs is None:
-            raise ValueError(f"{input_path} declares no CRS")
+            raise DomainValueError(f"{input_path} declares no CRS")
         if not 1 <= band <= source.count:
-            raise ValueError(f"band must be between 1 and {source.count}")
+            raise DomainValueError(f"band must be between 1 and {source.count}")
         data = source.read(band)
         valid_mask = source.read_masks(band)
         if data.dtype in (np.dtype("float64"), np.dtype("uint64")):
-            raise ValueError(
+            raise DomainValueError(
                 f"polygonize_raster cannot preserve {data.dtype} values exactly; "
                 "convert the raster to an exactly representable dtype first"
             )
         if data.dtype == np.dtype("int64") and any(
             abs(int(value)) > 2**53 for value in data[valid_mask != 0]
         ):
-            raise ValueError("polygonize_raster cannot preserve int64 values outside ±2^53")
+            raise DomainValueError("polygonize_raster cannot preserve int64 values outside ±2^53")
         crs = source.crs
         registration = grid.registration(source)
         record = ProvenanceRecord(
@@ -262,10 +263,10 @@ def polygonize_raster(
                 transform=source.transform,
             ):
                 if not math.isfinite(value):
-                    raise ValueError("polygonize_raster cannot preserve a non-finite cell value")
+                    raise DomainValueError("polygonize_raster cannot preserve a non-finite cell value")
                 polygons.append((float(value), shape(geometry)))
                 if len(polygons) > max_features:
-                    raise ValueError(
+                    raise DomainValueError(
                         f"polygonize_raster would create more than {max_features} features; "
                         "reclassify the raster first or raise max_features deliberately"
                     )

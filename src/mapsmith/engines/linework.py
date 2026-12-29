@@ -30,6 +30,7 @@ from shapely.geometry import MultiPoint, Point
 from shapely.ops import transform as shapely_transform
 
 from .. import datum, readers, verify
+from ..errors import DomainValueError
 from ..provenance import INPUTS_REPROJECTED, InputRecord, ProvenanceRecord
 
 #: The transforms that can be fitted, and how many control points each needs.
@@ -72,9 +73,9 @@ def _projected(gdf: gpd.GeoDataFrame, path: str, operation: str) -> None:
     something catastrophic without a single error.
     """
     if gdf.crs is None:
-        raise ValueError(readers.no_crs_message(gdf, f"{path} has no CRS."))
+        raise DomainValueError(readers.no_crs_message(gdf, f"{path} has no CRS."))
     if gdf.crs.is_geographic:
-        raise ValueError(
+        raise DomainValueError(
             f"{operation} takes a distance in the layer's own unit, and {path} is in "
             f"a geographic CRS ({verify.crs_label(gdf.crs)}) whose unit is the degree. "
             "A tolerance of 5 would mean five degrees, roughly 550 km. Reproject to a "
@@ -90,7 +91,7 @@ def _lines_of(gdf: gpd.GeoDataFrame, path: str, operation: str) -> None:
     )
     kinds = set(gdf.geometry.geom_type)
     if not kinds <= {"LineString", "MultiLineString"}:
-        raise ValueError(
+        raise DomainValueError(
             f"{operation} works on lines, and {path} holds {sorted(kinds)}. "
             "Keep the line features first: run_operation(operation="
             "'select_features', arguments={'input_path': ..., 'output_path': ..., "
@@ -123,13 +124,13 @@ def snap_layer(
     new layer, and the count of moved vertices is the receipt.
     """
     if tolerance <= 0:
-        raise ValueError(f"tolerance must be positive, got {tolerance}")
+        raise DomainValueError(f"tolerance must be positive, got {tolerance}")
 
     gdf = readers.read_vector(input_path)
     _projected(gdf, input_path, "snap_layer")
     reference = readers.read_vector(reference_path)
     if reference.crs is None:
-        raise ValueError(
+        raise DomainValueError(
             readers.no_crs_message(reference, f"{reference_path} has no CRS.")
         )
     # Captured BEFORE the alignment below rebinds `reference`. Until 2026-09-06
@@ -173,7 +174,7 @@ def snap_layer(
     # multipart reference crashed instead of snapping (found 2026-09-29).
     target_points = shapely.get_coordinates(reference.geometry.to_numpy())
     if not len(target_points):
-        raise ValueError(
+        raise DomainValueError(
             f"{reference_path} has no vertices to snap to. An empty reference would "
             "return the input unchanged and call it snapped."
         )
@@ -318,7 +319,7 @@ def points_along_lines(
     """
     # `not (x > 0)`: NaN fails every comparison, so `spacing <= 0` let it through.
     if not (spacing > 0) or math.isinf(spacing):
-        raise ValueError(f"spacing must be a positive finite length, got {spacing}")
+        raise DomainValueError(f"spacing must be a positive finite length, got {spacing}")
 
     gdf = readers.read_vector(input_path)
     _projected(gdf, input_path, "points_along_lines")
@@ -365,7 +366,7 @@ def points_along_lines(
                 )
 
     if not rows:
-        raise ValueError(
+        raise DomainValueError(
             f"{input_path} produced no points: every geometry is empty. Nothing to "
             "space out."
         )
@@ -510,7 +511,7 @@ def line_intersections(
     """
     gdf = readers.read_vector(input_path)
     if gdf.crs is None:
-        raise ValueError(readers.no_crs_message(gdf, f"{input_path} has no CRS."))
+        raise DomainValueError(readers.no_crs_message(gdf, f"{input_path} has no CRS."))
     _lines_of(gdf, input_path, "line_intersections")
 
     # Recorded unconditionally, for the reason given in `snap_layer`. No
@@ -528,7 +529,7 @@ def line_intersections(
         inputs[0].argument = "input_path"
         other = readers.read_vector(other_path)
         if other.crs is None:
-            raise ValueError(readers.no_crs_message(other, f"{other_path} has no CRS."))
+            raise DomainValueError(readers.no_crs_message(other, f"{other_path} has no CRS."))
         _lines_of(other, other_path, "line_intersections")
         inputs.append(
             InputRecord.from_path(
@@ -762,12 +763,12 @@ def transform_by_control_points(
     a similarity fit would have exposed.
     """
     if kind not in TRANSFORMS:
-        raise ValueError(f"kind must be one of {sorted(TRANSFORMS)}, got {kind!r}")
+        raise DomainValueError(f"kind must be one of {sorted(TRANSFORMS)}, got {kind!r}")
 
     gdf = readers.read_vector(input_path)
     control = readers.read_vector(control_path)
     if control.crs is None:
-        raise ValueError(
+        raise DomainValueError(
             readers.no_crs_message(
                 control,
                 f"{control_path} has no CRS, and its geometry is the KNOWN side of "
@@ -776,13 +777,13 @@ def transform_by_control_points(
         )
     for column in (source_x, source_y):
         if column not in control.columns:
-            raise ValueError(
+            raise DomainValueError(
                 f"{control_path} has no column {column!r}, which should hold the "
                 "control point's coordinate in the input's own (local) system. "
                 f"Columns: {sorted(c for c in control.columns if c != control.geometry.name)}"
             )
     if set(control.geometry.geom_type) != {"Point"}:
-        raise ValueError(
+        raise DomainValueError(
             f"{control_path} must hold points: each one is a place whose position is "
             f"known in both systems. It holds {sorted(set(control.geometry.geom_type))}."
         )
@@ -800,7 +801,7 @@ def transform_by_control_points(
 
     needed = TRANSFORMS[kind]
     if len(control) < needed:
-        raise ValueError(
+        raise DomainValueError(
             f"a {kind} fit needs at least {needed} control points; {control_path} has "
             f"{len(control)}."
         )

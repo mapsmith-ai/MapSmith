@@ -34,6 +34,7 @@ import geopandas as gpd
 from shapely import union_all
 
 from .. import datum, readers, verify
+from ..errors import DomainValueError
 from ..provenance import InputRecord, ProvenanceRecord, alignment_decisions
 
 #: Endpoint coordinates are rounded to this many decimals before being compared,
@@ -171,7 +172,7 @@ def _oneway(value: Any, index: int, field: str) -> bool:
         return True
     if value in _ONEWAY_FALSE:
         return False
-    raise ValueError(
+    raise DomainValueError(
         f"row {index} has {value!r} in the one-way column {field!r}, which is "
         f"neither true nor false here. Accepted: {sorted(str(v) for v in _ONEWAY_TRUE)} "
         f"and {sorted(str(v) for v in _ONEWAY_FALSE if v is not None)}. A value "
@@ -203,7 +204,7 @@ def _build(
             continue
         coords = list(geometry.coords) if geometry.geom_type == "LineString" else None
         if coords is None:
-            raise ValueError(
+            raise DomainValueError(
                 "the network holds a MultiLineString, which has no single pair of "
                 "endpoints to make a junction out of. Run explode_layer first, so "
                 "the split is a recorded step rather than a guess made in here."
@@ -215,14 +216,14 @@ def _build(
         else:
             cost = cost_values[index]
             if cost is None or (isinstance(cost, float) and math.isnan(cost)):
-                raise ValueError(
+                raise DomainValueError(
                     f"row {index} has no value in the cost field {cost_field!r}. A "
                     "missing cost is not a free edge: decide what it should be "
                     "rather than having this treat it as zero."
                 )
             cost = float(cost)
             if cost < 0:
-                raise ValueError(
+                raise DomainValueError(
                     f"row {index} has a negative cost ({cost}) in {cost_field!r}. "
                     "Dijkstra is only correct on non-negative costs, and would "
                     "return a confident wrong answer rather than fail."
@@ -311,17 +312,17 @@ def _common_preamble(
     network_path: str, tolerance: float, cost_field: str | None, oneway_field: str | None
 ):
     if tolerance < 0:
-        raise ValueError(f"tolerance must be zero or positive, got {tolerance}")
+        raise DomainValueError(f"tolerance must be zero or positive, got {tolerance}")
     lines = readers.read_vector(network_path)
     if lines.crs is None:
-        raise ValueError(
+        raise DomainValueError(
             readers.no_crs_message(
                 lines, f"{network_path} has no CRS, so a tolerance in its units and a "
                 "cost derived from length both mean nothing."
             )
         )
     if lines.crs.is_geographic and cost_field is None:
-        raise ValueError(
+        raise DomainValueError(
             f"{network_path} is in a geographic CRS and no cost_field was given, so "
             "the cost of each edge would be its length in DEGREES — which is not a "
             "distance and varies with latitude. Reproject first, or pass a cost "
@@ -329,12 +330,12 @@ def _common_preamble(
         )
     kinds = set(lines.geom_type.dropna().unique())
     if not kinds <= {"LineString", "MultiLineString"}:
-        raise ValueError(
+        raise DomainValueError(
             f"a network is a line layer; {network_path} holds {sorted(kinds)}."
         )
     for field in (cost_field, oneway_field):
         if field is not None and field not in lines.columns:
-            raise ValueError(
+            raise DomainValueError(
                 f"{network_path} has no column {field!r}. Columns: "
                 f"{sorted(c for c in lines.columns if c != lines.geometry.name)}"
             )
@@ -374,7 +375,7 @@ def network_shortest_path(
     source, from_distance = _nearest_node(graph, from_x, from_y)
     target, to_distance = _nearest_node(graph, to_x, to_y)
     if source == target:
-        raise ValueError(
+        raise DomainValueError(
             "the origin and the destination snap to the same junction, so there is "
             "no route to compute. The previous behaviour was to write an empty "
             "layer with a cost of zero and a clean manifest, which reads as "
@@ -413,7 +414,7 @@ def network_shortest_path(
 
     best, came_from = graph.dijkstra(source)
     if target not in best:
-        raise ValueError(
+        raise DomainValueError(
             f"no route: the destination is in a different part of the network from "
             f"the origin. The graph has {graph.components()} connected component(s) "
             f"at tolerance {tolerance} — if the streets really do join, the "
@@ -511,13 +512,13 @@ def service_area(
     `start_points_path`, `origin_index` identifies each origin's segments.
     """
     if budget is None or budget <= 0:
-        raise ValueError(f"budget must be positive, got {budget}")
+        raise DomainValueError(f"budget must be positive, got {budget}")
     if tolerance is None or tolerance < 0:
-        raise ValueError(f"tolerance must be zero or positive, got {tolerance}")
+        raise DomainValueError(f"tolerance must be zero or positive, got {tolerance}")
     single_origin = from_x is not None or from_y is not None
     multiple_origins = start_points_path is not None
     if single_origin == multiple_origins or (single_origin and (from_x is None or from_y is None)):
-        raise ValueError("provide exactly one origin: from_x/from_y or start_points_path")
+        raise DomainValueError("provide exactly one origin: from_x/from_y or start_points_path")
     lines, graph, costs = _common_preamble(
         network_path, tolerance, cost_field, oneway_field
     )
@@ -529,15 +530,15 @@ def service_area(
     if multiple_origins:
         original_points = readers.read_vector(start_points_path)
         if original_points.crs is None:
-            raise ValueError(
+            raise DomainValueError(
                 readers.no_crs_message(original_points, f"{start_points_path} has no CRS.")
             )
         present = original_points.geometry.notna() & ~original_points.geometry.is_empty
         kinds = set(original_points.geometry[present].geom_type)
         if kinds - {"Point"}:
-            raise ValueError("start_points_path must contain only Point geometries")
+            raise DomainValueError("start_points_path must contain only Point geometries")
         if not present.any():
-            raise ValueError("start_points_path contains no non-empty points")
+            raise DomainValueError("start_points_path contains no non-empty points")
         pre = verify.verify_loaded_inputs(
             "service_area", network_path=lines, start_points_path=original_points
         )
@@ -889,7 +890,7 @@ def least_cost_path(
     def one_point(path: str, what: str):
         frame = readers.read_vector(path)
         if frame.crs is None:
-            raise ValueError(readers.no_crs_message(frame, f"{path} has no CRS."))
+            raise DomainValueError(readers.no_crs_message(frame, f"{path} has no CRS."))
         present = [g for g in frame.geometry if g is not None and not g.is_empty]
         # Every feature is judged, not only the points. A layer holding one
         # point and one line used to pass with the line ignored, and after a
@@ -897,13 +898,13 @@ def least_cost_path(
         # the line (found 2026-09-29).
         others = sorted({g.geom_type for g in present} - {"Point", "MultiPoint"})
         if others:
-            raise ValueError(
+            raise DomainValueError(
                 f"{what} ({path}) holds {others} geometries; it must be a single point. "
                 "A route starts somewhere, and a line or a polygon is not one place."
             )
         points = [part for g in present for part in getattr(g, "geoms", [g])]
         if len(points) != 1:
-            raise ValueError(
+            raise DomainValueError(
                 f"{what} ({path}) must hold exactly one point; it holds "
                 f"{len(points)}. Two starts is two questions."
             )
@@ -914,19 +915,19 @@ def least_cost_path(
 
     with rasterio.open(cost_path) as src:
         if src.crs is None:
-            raise ValueError(
+            raise DomainValueError(
                 f"{cost_path} has no CRS, so the route could not be placed on the "
                 "ground or measured."
             )
         if src.crs.is_geographic:
-            raise ValueError(
+            raise DomainValueError(
                 "least_cost_path needs a projected CRS: on degrees a diagonal step "
                 "is not sqrt(2) cells and the distances that weight the cost are "
                 "meaningless. Reproject the cost surface first."
             )
         cells = src.width * src.height
         if cells > MAX_COST_CELLS:
-            raise ValueError(
+            raise DomainValueError(
                 f"{cost_path} has {cells:,} cells, above the {MAX_COST_CELLS:,} this "
                 "search will attempt. Clip the surface to the corridor of interest "
                 "or coarsen it (resample_raster) — a least-cost route over a whole "
@@ -975,7 +976,7 @@ def least_cost_path(
         def to_cell(point, name: str) -> tuple[int, int]:
             if not (bounds.left <= point.x <= bounds.right
                     and bounds.bottom <= point.y <= bounds.top):
-                raise ValueError(
+                raise DomainValueError(
                     f"the {name} point ({point.x:.6g}, {point.y:.6g}) is outside the "
                     f"cost surface, which covers {tuple(round(v, 6) for v in bounds)}."
                 )
@@ -994,10 +995,10 @@ def least_cost_path(
     values = np.ma.filled(cost.astype("float64"), np.nan)
     finite = np.isfinite(values)
     if not finite.any():
-        raise ValueError(f"{cost_path} has no valid cells: every one is nodata.")
+        raise DomainValueError(f"{cost_path} has no valid cells: every one is nodata.")
     if (values[finite] <= 0).any():
         smallest = float(values[finite].min())
-        raise ValueError(
+        raise DomainValueError(
             f"the cost surface holds values of {smallest:g}. A zero-cost cell makes "
             "every route through it free and a negative one makes the cheapest route "
             "an endless loop — neither shows up as an error in the output. Reclassify "
@@ -1005,7 +1006,7 @@ def least_cost_path(
         )
     for cell, name in ((start_cell, "start"), (end_cell, "end")):
         if not finite[cell]:
-            raise ValueError(
+            raise DomainValueError(
                 f"the {name} point sits on a nodata cell, which is impassable. Move "
                 "it onto known ground, or fill the gap."
             )
@@ -1053,7 +1054,7 @@ def least_cost_path(
                 heapq.heappush(queue, (candidate, neighbour))
 
     if not math.isfinite(best[end_cell]):
-        raise ValueError(
+        raise DomainValueError(
             "no route exists between these points: nodata cells separate them "
             f"completely. {int(finite.sum()):,} of {values.size:,} cells are "
             "passable, and the two points are in different pieces."
@@ -1077,7 +1078,7 @@ def least_cost_path(
         # array, which tells the caller nothing about their data. Two points
         # seven metres apart on a ten-metre cost surface is not a pathological
         # input, and the answer they need is the cell size.
-        raise ValueError(
+        raise DomainValueError(
             "both points fall in the same cell of the cost surface "
             f"({cell_width:g} x {cell_height:g} in the surface's own unit), so "
             "there is no path between them to compute — the least-cost route "

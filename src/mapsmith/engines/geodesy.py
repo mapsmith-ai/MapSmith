@@ -20,6 +20,8 @@ from typing import Any
 from pyproj import Geod
 from pyproj.exceptions import CRSError
 
+from ..errors import DomainValueError
+
 # The ellipsoids a caller is plausibly asked to reproduce a legacy number on.
 # Named rather than free-form so a typo is refused instead of silently falling
 # back to WGS84, which would change the answer by hundreds of metres over long
@@ -64,7 +66,7 @@ def describe_crs(crs: str | int) -> dict[str, Any]:
     try:
         parsed = crs_policy.parse(crs)
     except (CRSError, ValueError) as error:
-        raise ValueError(
+        raise DomainValueError(
             f"{crs!r} is not a CRS pyproj can read: {error}. Accepted forms include "
             "'EPSG:4326', the bare code 4326, a PROJ string, or WKT."
         ) from error
@@ -163,7 +165,7 @@ def geodetic_distance(
     the meridians.
     """
     if ellipsoid not in ELLIPSOIDS:
-        raise ValueError(
+        raise DomainValueError(
             f"ellipsoid must be one of {sorted(ELLIPSOIDS)}, got {ellipsoid!r}. "
             "It is not a free-form field: an unrecognised name silently falling back "
             "to WGS84 would move a legacy answer by hundreds of metres."
@@ -173,7 +175,7 @@ def geodetic_distance(
         ("to_lat", to_lat),
     ):
         if not -90.0 <= float(value) <= 90.0:
-            raise ValueError(
+            raise DomainValueError(
                 f"{label}={value} is not a latitude. Coordinates here are longitude "
                 "first: geodetic_distance(from_lon, from_lat, to_lon, to_lat)."
             )
@@ -182,7 +184,7 @@ def geodetic_distance(
         ("to_lon", to_lon),
     ):
         if not -180.0 <= float(value) <= 180.0:
-            raise ValueError(
+            raise DomainValueError(
                 f"{label}={value} is outside [-180, 180]. Coordinates here are "
                 "longitude first: geodetic_distance(from_lon, from_lat, to_lon, to_lat)."
             )

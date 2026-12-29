@@ -15,6 +15,7 @@ from typing import Any
 import duckdb
 
 from .. import limits, readers, sql_policy, verify, workspace
+from ..errors import DomainValueError
 from ..provenance import InputRecord, ProvenanceRecord
 
 _PREVIEW_ROWS = 50
@@ -258,7 +259,7 @@ def run_sql(
                 details.append(f"read but not declared: {missing}")
             if extra:
                 details.append(f"declared but not read: {extra}")
-            raise ValueError(f"run_sql: input_paths must match the query datasets ({'; '.join(details)})")
+            raise DomainValueError(f"run_sql: input_paths must match the query datasets ({'; '.join(details)})")
     record = ProvenanceRecord(
         operation="run_sql",
         parameters={"query": query, "input_paths": actual_paths},
@@ -354,7 +355,7 @@ def spatial_join(
     """Attribute join by spatial predicate. GeoParquet-native fast path."""
     predicates = {"intersects": "ST_Intersects", "within": "ST_Within", "contains": "ST_Contains"}
     if predicate not in predicates:
-        raise ValueError(f"predicate must be one of {sorted(predicates)}, got {predicate!r}")
+        raise DomainValueError(f"predicate must be one of {sorted(predicates)}, got {predicate!r}")
     # DuckDB streams the inputs; the output is read back whole to be verified,
     # and it holds the left layer's rows at least once for every match. The
     # per-row prices come from the same counting pass that refuses an input

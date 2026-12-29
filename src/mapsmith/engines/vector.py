@@ -19,6 +19,7 @@ import shapely
 
 from .. import antimeridian, datum, limits, readers, stacks, verify
 from .. import catalog as _catalog
+from ..errors import DomainValueError
 from ..provenance import (
     AREAS_MEASURED_ON,
     InputRecord,
@@ -91,7 +92,7 @@ def describe(path: str) -> dict[str, Any]:
 def buffer(input_path: str, distance_meters: float, output_path: str) -> dict[str, Any]:
     gdf = _read(input_path)
     if gdf.crs is None:
-        raise ValueError(readers.no_crs_message(
+        raise DomainValueError(readers.no_crs_message(
             gdf,
             f"{input_path} has no CRS. Refusing to buffer without knowing the units — "
             "assign a CRS first (see reproject_layer).",
@@ -486,7 +487,7 @@ def overlay(
     input_path: str, overlay_path: str, output_path: str, how: str = "intersection"
 ) -> dict[str, Any]:
     if how not in OVERLAY_HOWS:
-        raise ValueError(f"how must be one of {sorted(OVERLAY_HOWS)}, got {how!r}")
+        raise DomainValueError(f"how must be one of {sorted(OVERLAY_HOWS)}, got {how!r}")
     left = _read(input_path)
     right = _read(overlay_path)
     _refuse_naive_antimeridian(left, input_path)
@@ -565,7 +566,7 @@ def dissolve(
     input_path: str, output_path: str, by: str | None = None, aggfunc: str = "first"
 ) -> dict[str, Any]:
     if aggfunc not in DISSOLVE_AGGFUNCS:
-        raise ValueError(
+        raise DomainValueError(
             f"aggfunc must be one of {sorted(DISSOLVE_AGGFUNCS)}, got {aggfunc!r}. "
             "The aggregation is recorded in the provenance manifest: a sum reported "
             "where a mean was meant is a plausible wrong number nobody can see."
@@ -573,7 +574,7 @@ def dissolve(
     gdf = _read(input_path)
     if by is not None and by not in gdf.columns:
         columns = [c for c in gdf.columns if c != gdf.geometry.name]
-        raise ValueError(
+        raise DomainValueError(
             f"column {by!r} does not exist in {input_path}. Available columns: {columns}"
         )
     record = ProvenanceRecord(
@@ -638,7 +639,7 @@ def nearest_join(
     distance_column: str = "nearest_distance_m",
 ) -> dict[str, Any]:
     if max_distance_meters is not None and max_distance_meters <= 0:
-        raise ValueError(f"max_distance_meters must be positive, got {max_distance_meters}")
+        raise DomainValueError(f"max_distance_meters must be positive, got {max_distance_meters}")
     left = _read(left_path)
     right = _read(right_path)
     _refuse_naive_antimeridian(left, left_path)
@@ -793,7 +794,7 @@ _GEOMETRY_CLASS = {
 
 def merge(input_paths: list[str], output_path: str) -> dict[str, Any]:
     if len(input_paths) < 2:
-        raise ValueError(
+        raise DomainValueError(
             f"merge_layers needs at least two input layers, got {len(input_paths)}"
         )
     # The limit answers "may this input be read" per input, and a merge holds
@@ -904,10 +905,10 @@ def merge(input_paths: list[str], output_path: str) -> dict[str, Any]:
 
 def simplify(input_path: str, tolerance_meters: float, output_path: str) -> dict[str, Any]:
     if tolerance_meters <= 0:
-        raise ValueError(f"tolerance_meters must be positive, got {tolerance_meters}")
+        raise DomainValueError(f"tolerance_meters must be positive, got {tolerance_meters}")
     gdf = _read(input_path)
     if gdf.crs is None:
-        raise ValueError(readers.no_crs_message(
+        raise DomainValueError(readers.no_crs_message(
             gdf,
             f"{input_path} has no CRS. Refusing to simplify without knowing the "
             "units — assign a CRS first (see reproject_layer).",
@@ -999,7 +1000,7 @@ def simplify(input_path: str, tolerance_meters: float, output_path: str) -> dict
 def centroid(input_path: str, output_path: str) -> dict[str, Any]:
     gdf = _read(input_path)
     if gdf.crs is None:
-        raise ValueError(readers.no_crs_message(
+        raise DomainValueError(readers.no_crs_message(
             gdf,
             f"{input_path} has no CRS. Refusing to compute centroids without knowing "
             "the units — assign a CRS first (see reproject_layer).",
@@ -1073,7 +1074,7 @@ CONVERT_FORMATS = {".parquet": "GeoParquet", ".gpkg": "GeoPackage", ".geojson": 
 def convert(input_path: str, output_path: str) -> dict[str, Any]:
     suffix = Path(str(output_path)).suffix.lower()
     if suffix == ".shp":
-        raise ValueError(
+        raise DomainValueError(
             "refusing to write a shapefile: field names are truncated to 10 characters "
             "and dtypes are coerced, silently — a conversion that quietly renames "
             "columns is a silent error. Write GeoPackage (.gpkg) instead; if a legacy "
@@ -1081,7 +1082,7 @@ def convert(input_path: str, output_path: str) -> dict[str, Any]:
             "where the renaming is visible."
         )
     if suffix not in CONVERT_FORMATS:
-        raise ValueError(
+        raise DomainValueError(
             f"output format {suffix!r} is not supported: use one of "
             f"{sorted(CONVERT_FORMATS)}"
         )
@@ -1093,7 +1094,7 @@ def convert(input_path: str, output_path: str) -> dict[str, Any]:
         verify.same_crs(gdf.crs, crs) for crs in ("EPSG:4326", "OGC:CRS84")
     )
     if suffix == ".geojson" and gdf.crs is not None and not wgs84:
-        raise ValueError(
+        raise DomainValueError(
             f"GeoJSON (RFC 7946) is WGS84 by definition and this layer is in "
             f"{verify.crs_label(gdf.crs)}: writing it would produce a file whose CRS "
             "some readers honour and others ignore. Reproject to EPSG:4326 first "
@@ -1181,7 +1182,7 @@ def _geodesic_areas(gdf: gpd.GeoDataFrame) -> tuple[list[float], dict[str, Any] 
     lonlat = gdf.to_crs("EPSG:4326") if moved else gdf
     ellipsoid = lonlat.crs.ellipsoid
     if ellipsoid is None:  # pragma: no cover - WGS 84 always names one
-        raise ValueError(
+        raise DomainValueError(
             f"{gdf.crs} names no ellipsoid, so a ground area cannot be computed on "
             "one. Use method='planar' if a map-plane area is what you want."
         )
@@ -1219,16 +1220,16 @@ def measure_area(
     area_column: str = "area_m2",
 ) -> dict[str, Any]:
     if method not in AREA_METHODS:
-        raise ValueError(f"method must be one of {sorted(AREA_METHODS)}, got {method!r}")
+        raise DomainValueError(f"method must be one of {sorted(AREA_METHODS)}, got {method!r}")
     gdf = _read(input_path)
     if gdf.crs is None:
-        raise ValueError(readers.no_crs_message(
+        raise DomainValueError(readers.no_crs_message(
             gdf,
             f"{input_path} has no CRS. Refusing to measure an area without knowing "
             "the units — assign a CRS first (see reproject_layer).",
         ))
     if method == "planar" and gdf.crs.is_geographic:
-        raise ValueError(
+        raise DomainValueError(
             f"{input_path} is in a geographic CRS ({verify.crs_label(gdf.crs)}), so a "
             "planar area would be in square degrees — a number that is not an area of "
             "anything. Use method='geodesic' for ground area, or reproject to a "
@@ -1501,7 +1502,7 @@ def spatial_join(
 ) -> dict[str, Any]:
     allowed = {"intersects", "within", "contains"}
     if predicate not in allowed:
-        raise ValueError(f"predicate must be one of {sorted(allowed)}, got {predicate!r}")
+        raise DomainValueError(f"predicate must be one of {sorted(allowed)}, got {predicate!r}")
     left = _read(left_path)
     right = _read(right_path)
     _refuse_naive_antimeridian(left, left_path)
@@ -1620,11 +1621,11 @@ def join_table(
     import pandas as pd
 
     if how not in JOIN_KINDS:
-        raise ValueError(f"how must be one of {sorted(JOIN_KINDS)}, got {how!r}")
+        raise DomainValueError(f"how must be one of {sorted(JOIN_KINDS)}, got {how!r}")
     gdf = _read(input_path)
     if on not in gdf.columns:
         columns = [c for c in gdf.columns if c != gdf.geometry.name]
-        raise ValueError(
+        raise DomainValueError(
             f"key column {on!r} is not in {input_path}. Available: {columns}"
         )
     # The second read is the key alone: literal NA tokens and leading zeros stay
@@ -1645,7 +1646,7 @@ def join_table(
                 na_values=[""],
             )[on]
     if on not in table.columns:
-        raise ValueError(
+        raise DomainValueError(
             f"key column {on!r} is not in {table_path}. Available: {list(table.columns)}"
         )
     null_table_keys = int(table[on].isna().sum())
@@ -1829,10 +1830,10 @@ def measure_length(
     what nobody notices.
     """
     if method not in LENGTH_METHODS:
-        raise ValueError(f"method must be one of {sorted(LENGTH_METHODS)}, got {method!r}")
+        raise DomainValueError(f"method must be one of {sorted(LENGTH_METHODS)}, got {method!r}")
     gdf = _read(input_path)
     if gdf.crs is None:
-        raise ValueError(readers.no_crs_message(
+        raise DomainValueError(readers.no_crs_message(
             gdf, f"{input_path} has no CRS, so a length in metres has no meaning."
         ))
     record = ProvenanceRecord(
@@ -1849,7 +1850,7 @@ def measure_length(
     has_z = bool(shapely.has_z(gdf.geometry.values).any())
     if method == "3d":
         if not has_z:
-            raise ValueError(
+            raise DomainValueError(
                 f"{input_path} has no Z coordinates, so a 3D length would equal the "
                 "2D one. Use method='planar' or 'geodesic' and say so, rather than "
                 "reporting a 3D measurement that measured nothing of the sort."
@@ -1861,7 +1862,7 @@ def measure_length(
             "vertical units must match, which they do not on a geographic CRS",
         }
         if gdf.crs.is_geographic:
-            raise ValueError(
+            raise DomainValueError(
                 "a 3D length on a geographic CRS would add degrees to metres. "
                 "Reproject to a projected CRS first (reproject_layer)."
             )
@@ -1881,7 +1882,7 @@ def measure_length(
     else:
         factor = 1.0 if gdf.crs.is_geographic else gdf.crs.axis_info[0].unit_conversion_factor
         if gdf.crs.is_geographic:
-            raise ValueError(
+            raise DomainValueError(
                 "a planar length on a geographic CRS would be in degrees. Use "
                 "method='geodesic', or reproject first."
             )
@@ -2009,18 +2010,18 @@ def aggregate_weighted(
     for column in (value_column, weight_column):
         if column not in gdf.columns:
             available = [c for c in gdf.columns if c != gdf.geometry.name]
-            raise ValueError(f"column {column!r} is not in {input_path}. Available: {available}")
+            raise DomainValueError(f"column {column!r} is not in {input_path}. Available: {available}")
     values = pd.to_numeric(gdf[value_column], errors="coerce")
     weights = pd.to_numeric(gdf[weight_column], errors="coerce")
     if weights.isna().any() or values.isna().any():
-        raise ValueError(
+        raise DomainValueError(
             f"{value_column!r} and {weight_column!r} must both be numeric in every "
             "row: a weighted aggregate over missing values would silently weight "
             "them as zero"
         )
     total_weight = float(weights.sum())
     if total_weight == 0:
-        raise ValueError(f"the weights in {weight_column!r} sum to zero")
+        raise DomainValueError(f"the weights in {weight_column!r} sum to zero")
     weighted = float((values * weights).sum() / total_weight)
     unweighted = float(values.mean())
 
@@ -2118,7 +2119,7 @@ def parse_coordinates(
     def columns_of(spec: str, what: str) -> list[str]:
         names = [c.strip() for c in spec.split(",") if c.strip()]
         if len(names) not in (1, 3, 4):
-            raise ValueError(
+            raise DomainValueError(
                 f"{what} must name 1 column (decimal degrees), 3 (degrees, minutes, "
                 f"seconds) or 4 (plus a hemisphere letter), got {len(names)}: {names}"
             )
@@ -2129,7 +2130,7 @@ def parse_coordinates(
     table = pd.read_csv(table_path)
     for name in lat_cols + lon_cols:
         if name not in table.columns:
-            raise ValueError(
+            raise DomainValueError(
                 f"column {name!r} is not in {table_path}. Available: {list(table.columns)}"
             )
 
@@ -2144,7 +2145,7 @@ def parse_coordinates(
             if hemisphere in ("S", "W"):
                 sign = -1.0
             elif hemisphere not in ("N", "E"):
-                raise ValueError(
+                raise DomainValueError(
                     f"hemisphere {row[names[3]]!r} is not one of N, S, E, W"
                 )
         return sign * value
@@ -2154,7 +2155,7 @@ def parse_coordinates(
     for value, limit, what in ((latitudes, 90, "latitude"), (longitudes, 180, "longitude")):
         outside = [v for v in value if abs(v) > limit]
         if outside:
-            raise ValueError(
+            raise DomainValueError(
                 f"{what} values outside +/-{limit} after conversion: {outside[:3]}. "
                 "That is a parsing failure rather than a place — check whether the "
                 "columns really hold what the arguments say they do."
@@ -2220,7 +2221,7 @@ def point_on_surface(input_path: str, output_path: str) -> dict[str, Any]:
     """
     gdf = _read(input_path)
     if gdf.crs is None:
-        raise ValueError(readers.no_crs_message(
+        raise DomainValueError(readers.no_crs_message(
             gdf, f"{input_path} has no CRS."
         ))
     record = ProvenanceRecord(
@@ -2291,10 +2292,10 @@ def hull(input_path: str, output_path: str, kind: str = "convex") -> dict[str, A
     inflation is visible rather than implied.
     """
     if kind not in HULL_KINDS:
-        raise ValueError(f"kind must be one of {sorted(HULL_KINDS)}, got {kind!r}")
+        raise DomainValueError(f"kind must be one of {sorted(HULL_KINDS)}, got {kind!r}")
     gdf = _read(input_path)
     if gdf.crs is None:
-        raise ValueError(readers.no_crs_message(gdf, f"{input_path} has no CRS."))
+        raise DomainValueError(readers.no_crs_message(gdf, f"{input_path} has no CRS."))
     record = ProvenanceRecord(
         operation="hull_layer",
         parameters={"kind": kind},
@@ -2388,24 +2389,24 @@ def voronoi_polygons(
     go in the manifest with a note saying the outer areas depend on them.
     """
     if boundary not in VORONOI_BOUNDARIES:
-        raise ValueError(
+        raise DomainValueError(
             f"boundary must be one of {sorted(VORONOI_BOUNDARIES)}, got {boundary!r}"
         )
     if margin_fraction < 0:
-        raise ValueError(f"margin_fraction cannot be negative, got {margin_fraction}")
+        raise DomainValueError(f"margin_fraction cannot be negative, got {margin_fraction}")
     gdf = _read(input_path)
     if gdf.crs is None:
-        raise ValueError(readers.no_crs_message(gdf, f"{input_path} has no CRS."))
+        raise DomainValueError(readers.no_crs_message(gdf, f"{input_path} has no CRS."))
     kinds = set(gdf.geom_type.dropna().unique())
     if kinds - {"Point"}:
-        raise ValueError(
+        raise DomainValueError(
             f"voronoi_polygons needs a point layer; {input_path} holds {sorted(kinds)}. "
             "A Voronoi diagram is defined by points, and passing polygons would "
             "silently use their vertices, which is a different question."
         )
     points = gdf[gdf.geometry.notna() & ~gdf.geometry.is_empty].copy()
     if len(points) < 2:
-        raise ValueError(
+        raise DomainValueError(
             f"voronoi_polygons needs at least 2 distinct points, got {len(points)} "
             f"usable in {input_path}: with one point there is no boundary to draw."
         )
@@ -2421,7 +2422,7 @@ def voronoi_polygons(
     if len(set(coordinates)) != len(coordinates):
         seen: set[tuple[float, float]] = set()
         repeated = sorted({c for c in coordinates if c in seen or seen.add(c)})
-        raise ValueError(
+        raise DomainValueError(
             f"voronoi_polygons needs DISTINCT points and {input_path} repeats "
             f"{len(repeated)} coordinate(s), the first being {repeated[0]}. A "
             "Voronoi cell is the region closer to one point than to any other, "
@@ -2467,7 +2468,7 @@ def voronoi_polygons(
         # — before the `each_cell_holds_its_own_point` check that exists to catch
         # exactly this — so the count is compared first and named.
         if len(pieces) < len(points):
-            raise ValueError(
+            raise DomainValueError(
                 f"the engine returned {len(pieces)} cells for {len(points)} points, "
                 "so the positional join between them is not valid. This should not "
                 "happen with ordered=True; do not trust the output."
@@ -2644,7 +2645,7 @@ def _refuse_naive_antimeridian(polygons: gpd.GeoDataFrame, polygons_path: str) -
             else "the prime meridian (0/360: this layer is written in 0..360 longitudes)"
         )
         split = "180" if high == 180.0 else "0/360, or rewrite the layer in -180..180"
-        raise ValueError(
+        raise DomainValueError(
             f"Refusing {polygons_path}: feature(s) {offending[:5]}"
             f"{' and more' if len(offending) > 5 else ''} cross {seam} "
             "as a single ring, which every planar library reads as the rest of the "
@@ -2695,7 +2696,7 @@ def require_polygons(frame, path: str, role: str) -> None:
     kinds = {names.get(int(i), f"type {int(i)}") for i in np.unique(type_ids)}
     kinds -= {"Polygon", "MultiPolygon"}
     if kinds:
-        raise ValueError(
+        raise DomainValueError(
             f"{path} holds {sorted(kinds)} geometries, and the {role} must be polygons: "
             "a line or a point encloses no area, so anything measured inside it would "
             "be a number about the wrong shape. Use a polygon layer."
@@ -2719,7 +2720,7 @@ def count_in_polygons(
     predicate, and how many points fall in no polygon at all.
     """
     if predicate not in COUNT_PREDICATES:
-        raise ValueError(
+        raise DomainValueError(
             f"predicate must be one of {sorted(COUNT_PREDICATES)}, got {predicate!r}"
         )
     points = _read(points_path)
@@ -2735,7 +2736,7 @@ def count_in_polygons(
     has_position = points.geometry.notna() & ~points.geometry.is_empty
     kinds = set(points.geometry[has_position].geom_type)
     if kinds - {"Point"}:
-        raise ValueError(
+        raise DomainValueError(
             f"{points_path} holds {sorted(kinds - {'Point'})} geometries, and this "
             "operation counts points: a multi-part or areal feature can fall in "
             "several polygons at once and be counted in each. Explode multi-points "
@@ -2886,18 +2887,18 @@ def summarize_points_in_polygons(
     from .summaries import STATISTICS, _describe
 
     if predicate not in COUNT_PREDICATES:
-        raise ValueError(
+        raise DomainValueError(
             f"predicate must be one of {sorted(COUNT_PREDICATES)}, got {predicate!r}"
         )
     if statistics is not None and not statistics:
-        raise ValueError(
+        raise DomainValueError(
             "statistics is an empty list, which asks for nothing. Leave it out for "
             f"the default (count, mean, min, max), or name some of {list(STATISTICS)}"
         )
     wanted = list(statistics) if statistics else ["count", "mean", "min", "max"]
     unknown = [name for name in wanted if name not in STATISTICS]
     if unknown:
-        raise ValueError(f"unknown statistic(s) {unknown}. Available: {list(STATISTICS)}")
+        raise DomainValueError(f"unknown statistic(s) {unknown}. Available: {list(STATISTICS)}")
     if "count" not in wanted:
         # The count of summarised values is what makes every other statistic
         # readable: a mean without it cannot say how many values it is a mean of.
@@ -2910,7 +2911,7 @@ def summarize_points_in_polygons(
     polygons = _read(polygons_path)
     _refuse_naive_antimeridian(polygons, polygons_path)
     if field not in points.columns or field == points.geometry.name:
-        raise ValueError(
+        raise DomainValueError(
             f"{points_path} has no attribute {field!r}. Attributes: "
             f"{sorted(c for c in points.columns if c != points.geometry.name)}"
         )
@@ -2918,14 +2919,14 @@ def summarize_points_in_polygons(
         # The name the spatial join gives its own index column. Refused here
         # with a reason, instead of geopandas' message about a collision the
         # caller never chose.
-        raise ValueError(
+        raise DomainValueError(
             "the attribute is called 'index_right', which the spatial join uses for "
             "its own column. Rename it first."
         )
     values = points[field]
     numeric = values.map(lambda v: isinstance(v, int | float) and not isinstance(v, bool))
     if not numeric[values.notna()].all():
-        raise ValueError(
+        raise DomainValueError(
             f"attribute {field!r} holds values that are not numbers, so a sum or a mean "
             "of it would be meaningless. Summarise a numeric attribute, or count "
             "points per polygon with count_in_polygons."
@@ -2939,7 +2940,7 @@ def summarize_points_in_polygons(
     has_position = points.geometry.notna() & ~points.geometry.is_empty
     kinds = set(points.geometry[has_position].geom_type)
     if kinds - {"Point"}:
-        raise ValueError(
+        raise DomainValueError(
             f"{points_path} holds {sorted(kinds - {'Point'})} geometries, and this "
             "operation places points: a multi-part or areal feature can fall in "
             "several polygons at once and carry its whole value into each. Explode "
@@ -2949,7 +2950,7 @@ def summarize_points_in_polygons(
     new_columns = ["point_count", *(f"{field}_{name}" for name in wanted)]
     clashing = sorted(set(new_columns) & set(polygons.columns))
     if clashing:
-        raise ValueError(
+        raise DomainValueError(
             f"the polygons already have column(s) {clashing}, which this operation "
             "would overwrite. Rename them first, so the output cannot silently "
             "replace a value that was in the input."
@@ -2960,7 +2961,7 @@ def summarize_points_in_polygons(
         # count sat in a column that reads as the attribute it counts.
         too_long = [name for name in new_columns if len(name) > 10]
         if too_long:
-            raise ValueError(
+            raise DomainValueError(
                 f"a Shapefile cannot hold the column name(s) {too_long}: the driver cuts "
                 "them to ten characters, and one of them would come back named like the "
                 "attribute it summarises. Write GeoPackage or GeoParquet instead."
@@ -3194,7 +3195,7 @@ def _densified(geoms: Any, step: float, what: str) -> Any:
     added = float(np.nansum(np.ceil(np.where(np.isfinite(lengths), lengths, 0.0) / steps)))
     cap = max(limits.max_samples(), _DENSIFY_GROWTH * given)
     if given + added > cap:
-        raise ValueError(
+        raise DomainValueError(
             f"measuring the areas of {what} exactly would densify them to about "
             f"{int(given + added):,} vertices, over this server's limit of {cap:,} "
             f"({limits.MAX_SAMPLES_ENV}, or {_DENSIFY_GROWTH} times the vertices given). "
@@ -3389,7 +3390,7 @@ def apportion_by_area(
     extensive = list(extensive or [])
     intensive = list(intensive or [])
     if not extensive and not intensive:
-        raise ValueError(
+        raise DomainValueError(
             "declare each column to move as extensive (a count or total that splits with "
             "area: population, cases) or intensive (a rate, density or mean that does "
             "not: incidence per 1000, persons per km2). Splitting a rate by area, or "
@@ -3401,10 +3402,10 @@ def apportion_by_area(
     # per repetition, and wrote the same column over itself (security audit).
     repeated = sorted({c for c in extensive if extensive.count(c) > 1} | {c for c in intensive if intensive.count(c) > 1})
     if repeated:
-        raise ValueError(f"{repeated} named more than once; name each column once")
+        raise DomainValueError(f"{repeated} named more than once; name each column once")
     both = sorted(set(extensive) & set(intensive))
     if both:
-        raise ValueError(f"{both} declared both extensive and intensive; a column is one or the other")
+        raise DomainValueError(f"{both} declared both extensive and intensive; a column is one or the other")
     source = _read(source_path)
     target = _read(target_path)
     require_polygons(source, source_path, "source zones")
@@ -3417,17 +3418,17 @@ def apportion_by_area(
     available = [c for c in source.columns if c != source.geometry.name]
     missing = [c for c in columns if c not in source.columns]
     if missing:
-        raise ValueError(f"{missing} not in {source_path}. Available: {available}")
+        raise DomainValueError(f"{missing} not in {source_path}. Available: {available}")
     values = {c: pd.to_numeric(source[c], errors="coerce") for c in columns}
     for c, series in values.items():
         if series.isna().any() or not np.isfinite(series.to_numpy(dtype=float)).all():
-            raise ValueError(
+            raise DomainValueError(
                 f"{c!r} must be a finite number in every source zone: a missing value "
                 "would be apportioned as zero"
             )
     negative = [c for c in extensive if (values[c] < 0).any()]
     if negative:
-        raise ValueError(
+        raise DomainValueError(
             f"{negative} hold negative values, and an extensive column is a count or a "
             "total: the bounds on each target assume nothing below zero. A signed "
             "quantity (a balance, a change) is not apportioned by area"
@@ -3436,7 +3437,7 @@ def apportion_by_area(
     produced.append("source_coverage")
     clash = sorted(set(produced) & set(target.columns))
     if clash:
-        raise ValueError(
+        raise DomainValueError(
             f"{target_path} already has {clash}; rename them first, or the apportioned "
             "values would overwrite the target's own"
         )
@@ -3464,13 +3465,13 @@ def apportion_by_area(
         coordinates, owner = shapely.get_coordinates(frame.geometry.to_numpy(), return_index=True)
         bad = sorted({int(i) for i in owner[~np.isfinite(coordinates).all(axis=1)]})
         if bad:
-            raise ValueError(
+            raise DomainValueError(
                 f"zone(s) {bad[:20]} of {path} have a coordinate that is not a finite number "
                 "(NaN or infinity), so they have no shape to measure. Fix or remove them first."
             )
         _refuse_naive_antimeridian(frame, path)
         if frame.crs.geodetic_crs is None:
-            raise ValueError(
+            raise DomainValueError(
                 f"{path} is in {verify.crs_label(frame.crs)}, which names no geodetic datum, "
                 "so a ground area cannot be measured in it and shares of area would be "
                 "shares of a drawing. Assign the CRS the coordinates are really in."
@@ -3494,7 +3495,7 @@ def apportion_by_area(
         ]
         empty = [i for i, g in enumerate(polygonal) if g.is_empty or g.area == 0]
         if empty:
-            raise ValueError(
+            raise DomainValueError(
                 f"zone(s) {empty} of {argument} enclose no area once their invalid rings are "
                 "repaired (a ring that folds onto itself is a line). Their values would have "
                 "nowhere to go; fix or remove those zones first."
@@ -3545,7 +3546,7 @@ def apportion_by_area(
         # degrees away, and the zone inside it received nothing).
         crossing = antimeridian.naive_crossings(target)
         if crossing:
-            raise ValueError(
+            raise DomainValueError(
                 f"target zone(s) {crossing[:20]} of {target_path} cross the 180th meridian, and "
                 f"in the source zones' CRS ({verify.crs_label(source.crs)}, in degrees) a ring "
                 "across it reads as the rest of the planet. Put the source zones in a projected "
@@ -3560,7 +3561,7 @@ def apportion_by_area(
         sx = shapely.get_coordinates(source.geometry.to_numpy())[:, 0]
         tx = shapely.get_coordinates(target.geometry.to_numpy())[:, 0]
         if (sx.max() > 180 and tx.min() < 0) or (tx.max() > 180 and sx.min() < 0):
-            raise ValueError(
+            raise DomainValueError(
                 f"{source_path} and {target_path} write longitude differently -- one in "
                 "0..360, the other in -180..180 -- so the same ground has two x values and "
                 "the zones would not meet. Rewrite one layer in the other's convention."
@@ -3594,7 +3595,7 @@ def apportion_by_area(
             # say what was found, not what the data are (fifth review: two
             # antipodal points were reported 180 degrees apart from a centre
             # where the true cap is 90).
-            raise ValueError(
+            raise DomainValueError(
                 "no centre was found with every zone within a hemisphere of it -- the best "
                 f"found, ({lat0:.2f}, {lon0:.2f}), leaves a vertex {farthest:.0f} degrees away "
                 "-- and beyond a hemisphere no single equal-area plane measures the zones "
@@ -3706,7 +3707,7 @@ def apportion_by_area(
         away = shapely.distance(moved_geoms, centres)
         torn |= ~(away <= 0.5 * radius)
         if torn.any():
-            raise ValueError(
+            raise DomainValueError(
                 f"target zone(s) {np.flatnonzero(torn)[:20].tolist()} of {target_path} change "
                 "area by more than 0.1%, or no longer hold a point of their own interior, when "
                 f"brought into the source zones' CRS ({verify.crs_label(source.crs)}): either "
@@ -4014,7 +4015,7 @@ def _as_column_type(
     try:
         number = float(text)
     except ValueError:
-        raise ValueError(
+        raise DomainValueError(
             f"{field} holds numbers and the filter value is {value!r}. Comparing "
             "them as text would match nothing and return an empty dataset, which "
             "reads as an answer. Pass a number."
@@ -4025,19 +4026,19 @@ def _as_column_type(
     # writing "nan" means "the rows with no value", which is a different
     # question this operation does not answer.
     if math.isnan(number):
-        raise ValueError(
+        raise DomainValueError(
             f"{value!r} is not a value {field} can equal: a null is never equal to "
             "anything, including itself, so this filter would return an empty "
             "dataset and read as an answer. Missing values are not selectable with "
             "these four modes — use run_sql with IS NULL."
         )
     if math.isinf(number):
-        raise ValueError(
+        raise DomainValueError(
             f"{value!r} is not a number {field} can hold. If the intent was 'no upper "
             "bound', leave `maximum` out instead."
         )
     if pd.api.types.is_integer_dtype(column) and not number.is_integer():
-        raise ValueError(
+        raise DomainValueError(
             f"{field} holds whole numbers and the filter value is {value!r}. "
             "Comparing it would match nothing exactly, which returns an empty "
             "dataset that reads as an answer. Use field_between for a range."
@@ -4092,7 +4093,7 @@ def select_features(
     as a finding is the failure mode this suite has a whole family for.
     """
     if by not in SELECT_BY:
-        raise ValueError(f"by must be one of {list(SELECT_BY)}, got {by!r}")
+        raise DomainValueError(f"by must be one of {list(SELECT_BY)}, got {by!r}")
 
     gdf = _read(input_path)
     before = len(gdf)
@@ -4103,7 +4104,7 @@ def select_features(
 
     if by == "geometry_type":
         if not isinstance(value, str):
-            raise ValueError(
+            raise DomainValueError(
                 "by='geometry_type' needs value: a family ('point', 'line', "
                 "'polygon') or an exact type such as 'MultiPolygon'."
             )
@@ -4113,7 +4114,7 @@ def select_features(
             if value not in present and value not in {
                 t for family in GEOMETRY_FAMILIES.values() for t in family
             }:
-                raise ValueError(
+                raise DomainValueError(
                     f"{value!r} is neither a geometry family "
                     f"({sorted(GEOMETRY_FAMILIES)}) nor a geometry type. This layer "
                     f"holds {present}."
@@ -4124,15 +4125,15 @@ def select_features(
         uncovered = _uncovered_kinds(gdf)
     else:
         if not field:
-            raise ValueError(f"by={by!r} needs a field name.")
+            raise DomainValueError(f"by={by!r} needs a field name.")
         if field not in gdf.columns:
-            raise ValueError(
+            raise DomainValueError(
                 f"{input_path} has no column {field!r}. Columns: "
                 f"{sorted(c for c in gdf.columns if c != gdf.geometry.name)}"
             )
         if by == "field_equals":
             if value is None:
-                raise ValueError(
+                raise DomainValueError(
                     "by='field_equals' needs a value. Without one the comparison is "
                     "against null, which is false for every row: the output would be "
                     "an empty dataset with a complete manifest, and an empty dataset "
@@ -4144,7 +4145,7 @@ def select_features(
             description = f"{field} == {value!r}"
         elif by == "field_in":
             if not values:
-                raise ValueError("by='field_in' needs a non-empty `values` list.")
+                raise DomainValueError("by='field_in' needs a non-empty `values` list.")
             converted = [_as_column_type(gdf[field], v, field) for v in values]
             values = [v for v, _ in converted]
             coercions += [said for _, said in converted if said]
@@ -4152,14 +4153,14 @@ def select_features(
             description = f"{field} in {values!r}"
         else:
             if minimum is None and maximum is None:
-                raise ValueError(
+                raise DomainValueError(
                     "by='field_between' needs `minimum`, `maximum`, or both."
                 )
             if not (
                 pd.api.types.is_numeric_dtype(gdf[field])
                 or pd.api.types.is_datetime64_any_dtype(gdf[field])
             ):
-                raise ValueError(
+                raise DomainValueError(
                     f"field_between needs a field that can be ordered, and {field} "
                     f"holds {gdf[field].dtype}. Comparing it with a bound raises "
                     "inside pandas before MapSmith can write a manifest. Use "
@@ -4169,7 +4170,7 @@ def select_features(
             maximum, said_max = _as_column_type(gdf[field], maximum, field)
             coercions += [s for s in (said_min, said_max) if s]
             if minimum is not None and maximum is not None and minimum > maximum:
-                raise ValueError(
+                raise DomainValueError(
                     f"field_between was given minimum={minimum!r} above "
                     f"maximum={maximum!r}, so no value can satisfy it. The output "
                     "would be empty by construction, and the criterion written in "

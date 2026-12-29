@@ -9,14 +9,19 @@ Transports:
 from __future__ import annotations
 
 import os
+import threading
+from collections.abc import Callable
+from functools import wraps
 from typing import Any
 
 from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
 from mcp.server.transport_security import TransportSecuritySettings
 from mcp.types import ToolAnnotations
 
 from . import __version__, catalog, crs_policy, jobs, stacks, ui, workspace
 from .engines import dispatch, duckdb_engine, vector
+from .errors import DomainTypeError, DomainValueError
 from .plans import Plan
 from .plans.models import RepairRequest
 from .provenance import read_provenance
@@ -80,6 +85,29 @@ _WRITER = ToolAnnotations(
 _SQL = ToolAnnotations(readOnlyHint=False, destructiveHint=True, openWorldHint=False)
 
 
+_TOOL_LOCK = threading.Lock()
+
+
+def _invoke_tool(fn: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
+    try:
+        with _TOOL_LOCK:
+            return fn(*args, **kwargs)
+    except (DomainValueError, DomainTypeError) as exc:
+        raise ToolError(str(exc)) from exc
+
+
+def _tool(*, annotations: ToolAnnotations, meta: dict[str, Any] | None = None) -> Callable:
+    def decorate(fn: Callable[..., Any]) -> Callable[..., Any]:
+        @wraps(fn)
+        def wrapped(*args: Any, **kwargs: Any) -> Any:
+            return _invoke_tool(fn, *args, **kwargs)
+
+        mcp.tool(annotations=annotations, meta=meta)(wrapped)
+        return fn
+
+    return decorate
+
+
 def _guard(**paths: str) -> None:
     """Path containment at the MCP boundary: tool arguments come from an LLM
     agent, so every path is untrusted (see workspace.py for the rules).
@@ -104,14 +132,14 @@ def _guard(**paths: str) -> None:
         return
     for arg, value in paths.items():
         if arg != "output_path" and value and _canon(value) == _canon(output):
-            raise ValueError(
+            raise DomainValueError(
                 f"output_path '{output}' is the same file as {arg}: writing it would "
                 "destroy an input before the result exists. Choose another output."
             )
     binding = BINDINGS.get(sys._getframe(1).f_code.co_name)
     refusal = output_extension_refusal(binding.output_kind if binding else None, output)
     if refusal:
-        raise ValueError(refusal)
+        raise DomainValueError(refusal)
 
 
 def _run(
@@ -141,7 +169,7 @@ def _run(
     return result
 
 
-@mcp.tool(annotations=_READONLY)
+@_tool(annotations=_READONLY)
 def describe_dataset(path: str) -> dict[str, Any]:
     """Inspect a dataset, vector or raster, before analysing it.
 
@@ -162,7 +190,7 @@ def describe_dataset(path: str) -> dict[str, Any]:
     return dispatch.describe_routed(path)
 
 
-@mcp.tool(annotations=_WRITER)
+@_tool(annotations=_WRITER)
 def buffer_layer(input_path: str, distance_meters: float, output_path: str) -> dict[str, Any]:
     """Buffer all features by a distance in meters.
 
@@ -182,7 +210,7 @@ def buffer_layer(input_path: str, distance_meters: float, output_path: str) -> d
     )
 
 
-@mcp.tool(annotations=_WRITER)
+@_tool(annotations=_WRITER)
 def clip_layer(input_path: str, mask_path: str, output_path: str) -> dict[str, Any]:
     """Clip a layer to the area of a mask layer. CRS are aligned automatically.
 
@@ -201,7 +229,7 @@ def clip_layer(input_path: str, mask_path: str, output_path: str) -> dict[str, A
     )
 
 
-@mcp.tool(annotations=_WRITER)
+@_tool(annotations=_WRITER)
 def overlay_layers(
     input_path: str, overlay_path: str, output_path: str, how: str = "intersection"
 ) -> dict[str, Any]:
@@ -226,7 +254,7 @@ def overlay_layers(
     )
 
 
-@mcp.tool(annotations=_WRITER)
+@_tool(annotations=_WRITER)
 def dissolve_layer(
     input_path: str, output_path: str, by: str | None = None, aggfunc: str = "first"
 ) -> dict[str, Any]:
@@ -251,7 +279,7 @@ def dissolve_layer(
     )
 
 
-@mcp.tool(annotations=_WRITER)
+@_tool(annotations=_WRITER)
 def nearest_join(
     left_path: str,
     right_path: str,
@@ -286,7 +314,7 @@ def nearest_join(
     )
 
 
-@mcp.tool(annotations=_WRITER)
+@_tool(annotations=_WRITER)
 def explode_layer(input_path: str, output_path: str) -> dict[str, Any]:
     """Split multi-part geometries into one feature per part (attributes copied).
 
@@ -304,7 +332,7 @@ def explode_layer(input_path: str, output_path: str) -> dict[str, Any]:
     )
 
 
-@mcp.tool(annotations=_WRITER)
+@_tool(annotations=_WRITER)
 def measure_area(
     input_path: str,
     output_path: str,
@@ -341,7 +369,7 @@ def measure_area(
     )
 
 
-@mcp.tool(annotations=_WRITER)
+@_tool(annotations=_WRITER)
 def merge_layers(input_paths: list[str], output_path: str) -> dict[str, Any]:
     """Append two or more layers into one (schema union, attributes aligned by name).
 
@@ -365,7 +393,7 @@ def merge_layers(input_paths: list[str], output_path: str) -> dict[str, Any]:
     )
 
 
-@mcp.tool(annotations=_WRITER)
+@_tool(annotations=_WRITER)
 def simplify_layer(
     input_path: str, tolerance_meters: float, output_path: str
 ) -> dict[str, Any]:
@@ -394,7 +422,7 @@ def simplify_layer(
     )
 
 
-@mcp.tool(annotations=_WRITER)
+@_tool(annotations=_WRITER)
 def centroid_layer(input_path: str, output_path: str) -> dict[str, Any]:
     """One point per feature: the geometric centroid, computed in a metric CRS.
 
@@ -415,7 +443,7 @@ def centroid_layer(input_path: str, output_path: str) -> dict[str, Any]:
     )
 
 
-@mcp.tool(annotations=_WRITER)
+@_tool(annotations=_WRITER)
 def convert_format(input_path: str, output_path: str) -> dict[str, Any]:
     """Convert a vector dataset between formats; the target is chosen by the
     output extension (.parquet, .gpkg, .geojson).
@@ -436,7 +464,7 @@ def convert_format(input_path: str, output_path: str) -> dict[str, Any]:
     )
 
 
-@mcp.tool(annotations=_WRITER)
+@_tool(annotations=_WRITER)
 def export_map_package(
     paths: list[str], output_dir: str, vector_format: str = "gpkg"
 ) -> dict[str, Any]:
@@ -470,7 +498,7 @@ def export_map_package(
     )
 
 
-@mcp.tool(annotations=_WRITER)
+@_tool(annotations=_WRITER)
 def reproject_layer(input_path: str, target_crs: str, output_path: str) -> dict[str, Any]:
     """Reproject a layer to a target CRS, e.g. 'EPSG:32632' or a WKT string.
 
@@ -490,7 +518,7 @@ def reproject_layer(input_path: str, target_crs: str, output_path: str) -> dict[
     )
 
 
-@mcp.tool(annotations=_WRITER)
+@_tool(annotations=_WRITER)
 def spatial_join(
     left_path: str,
     right_path: str,
@@ -524,7 +552,7 @@ def spatial_join(
     )
 
 
-@mcp.tool(annotations=_SQL)
+@_tool(annotations=_SQL)
 def run_sql(
     query: str,
     output_path: str = "",
@@ -557,7 +585,7 @@ def run_sql(
     )
 
 
-@mcp.tool(annotations=_WRITER)
+@_tool(annotations=_WRITER)
 def zonal_statistics(
     raster_path: str,
     zones_path: str,
@@ -601,7 +629,7 @@ def zonal_statistics(
     )
 
 
-@mcp.tool(annotations=_WRITER)
+@_tool(annotations=_WRITER)
 def hillshade(
     dem_path: str,
     output_path: str,
@@ -630,7 +658,7 @@ def hillshade(
     )
 
 
-@mcp.tool(annotations=_WRITER)
+@_tool(annotations=_WRITER)
 def slope(
     dem_path: str,
     output_path: str,
@@ -658,7 +686,7 @@ def slope(
     )
 
 
-@mcp.tool(annotations=_WRITER)
+@_tool(annotations=_WRITER)
 def aspect(
     dem_path: str,
     output_path: str,
@@ -684,7 +712,7 @@ def aspect(
     )
 
 
-@mcp.tool(annotations=_WRITER)
+@_tool(annotations=_WRITER)
 def flow_accumulation(
     dem_path: str,
     output_path: str,
@@ -711,7 +739,7 @@ def flow_accumulation(
     )
 
 
-@mcp.tool(annotations=_WRITER)
+@_tool(annotations=_WRITER)
 def watershed(dem_path: str, pour_points_path: str, output_path: str) -> dict[str, Any]:
     """Watershed of each pour point: DEM + points in, basin raster out (GeoTIFF).
 
@@ -732,7 +760,7 @@ def watershed(dem_path: str, pour_points_path: str, output_path: str) -> dict[st
     )
 
 
-@mcp.tool(annotations=_READONLY)
+@_tool(annotations=_READONLY)
 def validate_plan(plan: Plan) -> dict[str, Any]:
     """Dry-run check for a multi-step geoprocessing plan — OPTIONAL, not a required step before execute_plan.
 
@@ -758,7 +786,7 @@ def validate_plan(plan: Plan) -> dict[str, Any]:
     return validate(plan).model_dump()
 
 
-@mcp.tool(annotations=_READONLY)
+@_tool(annotations=_READONLY)
 def brief_plan(plan: Plan) -> dict[str, Any]:
     """Render a project brief from a plan that has ALREADY passed validation.
 
@@ -779,7 +807,7 @@ def brief_plan(plan: Plan) -> dict[str, Any]:
     return {"valid": True, "brief": render(plan)}
 
 
-@mcp.tool(annotations=_WRITER)
+@_tool(annotations=_WRITER)
 def execute_plan(plan: Plan, repair: RepairRequest | None = None) -> dict[str, Any]:
     """Validate, then execute a geoprocessing plan step by step.
 
@@ -813,7 +841,7 @@ def execute_plan(plan: Plan, repair: RepairRequest | None = None) -> dict[str, A
     )
 
 
-@mcp.tool(annotations=_READONLY)
+@_tool(annotations=_READONLY)
 def get_provenance(output_path: str) -> dict[str, Any]:
     """Return the manifest of the ONE operation that wrote this dataset.
 
@@ -852,7 +880,7 @@ def map_panel() -> str:
     return ui.MAP_HTML
 
 
-@mcp.tool(
+@_tool(
     annotations=_READONLY,
     meta={
         "ui": {"resourceUri": ui.MAP_UI_URI, "visibility": ["model", "app"]},
@@ -880,7 +908,7 @@ def preview_map(paths: list[str], max_features: int = 2000) -> dict[str, Any]:
     return preview.map_preview(paths, max_features=max_features)
 
 
-@mcp.tool(annotations=_READONLY)
+@_tool(annotations=_READONLY)
 def list_operations(
     query: str = "",
     detail: bool = False,
@@ -1024,7 +1052,7 @@ def list_operations(
     return answer
 
 
-@mcp.tool(annotations=_WRITER)
+@_tool(annotations=_WRITER)
 def run_operation(operation: str, arguments: dict[str, Any]) -> dict[str, Any]:
     """Run ANY catalog operation by name, including the ones with no tool of
     their own — which is most of them, and increasingly so.
@@ -1047,7 +1075,7 @@ def run_operation(operation: str, arguments: dict[str, Any]) -> dict[str, Any]:
     from .plans.models import Plan, PlanStep
 
     if not isinstance(arguments, dict):
-        raise TypeError("arguments must be an object of argument name -> value")
+        raise DomainTypeError("arguments must be an object of argument name -> value")
     plan = Plan(
         goal=f"single operation: {operation}",
         steps=[PlanStep(id="step", operation=operation, arguments=arguments)],
@@ -1083,7 +1111,7 @@ def run_operation(operation: str, arguments: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-@mcp.tool(annotations=_READONLY)
+@_tool(annotations=_READONLY)
 def server_info() -> dict[str, Any]:
     """MapSmith version, licensing, and available engines."""
     ws = workspace.root()

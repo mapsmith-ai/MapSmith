@@ -29,6 +29,7 @@ from typing import TYPE_CHECKING, Any
 import geopandas as gpd
 
 from . import crs_policy, limits
+from .errors import DomainValueError
 
 if TYPE_CHECKING:
     from pyproj import CRS
@@ -93,7 +94,7 @@ def _checked(frame: Any, path: str) -> Any:
     if crs is not None:
         why = crs_policy.reason_to_refuse(crs)
         if why:
-            raise ValueError(f"{path}: the file's coordinate system is refused: {why}.")
+            raise DomainValueError(f"{path}: the file's coordinate system is refused: {why}.")
     return frame
 
 
@@ -228,7 +229,7 @@ def refuse_ambiguous_container(path: str) -> None:
     if not layers:
         return
     shown = ", ".join(layers[:8]) + (", ..." if len(layers) > 8 else "")
-    raise ValueError(
+    raise DomainValueError(
         f"{path} holds {len(layers)} layers ({shown}) and no layer was chosen. "
         "MapSmith will not pick one for you: the format's default is simply the "
         "first layer, which may not be the one you mean, and the provenance "
@@ -585,7 +586,7 @@ def _counted_from_the_footer(plain: Any, path: str) -> tuple[int, int, int, list
             flat = leaf.max_repetition_level == 0
             top = leaf.path.split(".")[0]
             if flat and chunk.num_values != group.num_rows:
-                raise ValueError(
+                raise DomainValueError(
                     f"{path} is not a Parquet file MapSmith will read: row group {index} "
                     f"declares a row count of {group.num_rows:,} and its column "
                     f"{leaf.path!r} holds {chunk.num_values:,} values. A writer produces "
@@ -625,7 +626,7 @@ def _counted_from_the_footer(plain: Any, path: str) -> tuple[int, int, int, list
                 "per_row": (variable + nested) / group.num_rows,
             })
     if footer.num_rows != rows:
-        raise ValueError(
+        raise DomainValueError(
             f"{path} is not a Parquet file MapSmith will read: it declares "
             f"{footer.num_rows:,} rows and its row groups {rows:,}."
         )
@@ -794,7 +795,7 @@ def estimated_row_bytes(path: str) -> tuple[float, float, int]:
         # net for that case.
         rows = 0
     if rows < 0:
-        raise ValueError(
+        raise DomainValueError(
             f"{path} cannot be sized before it is read: its driver cannot count "
             "its rows, so a join cannot price what writing the result would "
             "cost. Join it with engine='geopandas', which prices the frames it "
@@ -838,19 +839,19 @@ def read_named_layer(path: str, layer: str) -> gpd.GeoDataFrame:
     # file two ways on two machines — and `read_vector` routes .parquet away
     # from OGR on purpose, for the 2.0 types and the CRS-declaration branch.
     if str(path).lower().endswith(".parquet"):
-        raise ValueError(
+        raise DomainValueError(
             f"{path} is a GeoParquet: a single dataset, with no layers to choose "
             "between. Read it directly — there is nothing to extract."
         )
     available = gpkg_layers(path)
     if not available:
-        raise ValueError(
+        raise DomainValueError(
             f"{path} holds no listable layers. It is either a single-dataset format "
             "— a GeoJSON, a shapefile — which needs no extraction and can be read "
             "directly, or it is not an OGR source at all."
         )
     if layer not in available:
-        raise ValueError(
+        raise DomainValueError(
             f"{path} has no layer {layer!r}. It holds: {sorted(available)}. Layer "
             "names are case-sensitive; describe_dataset lists them with their "
             "feature counts and geometry types."
@@ -959,7 +960,7 @@ def refuse_missing_geometry(frame: Any, path: str, consequence: str) -> None:
     geoms = frame.geometry.to_numpy()
     missing = int((shapely.is_missing(geoms) | shapely.is_empty(geoms)).sum())
     if missing:
-        raise ValueError(
+        raise DomainValueError(
             f"{path} has {missing} feature(s) with no or an empty geometry. "
             f"{consequence} Remove those features first."
         )

@@ -1,6 +1,13 @@
 """MapSmith's server contract on the MCP SDK 2 boundary."""
 
+import ast
+import threading
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+import pytest
 from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
 from mcp.server.transport_security import TransportSecuritySettings
 
 from mapsmith import server
@@ -55,3 +62,105 @@ def test_http_run_preserves_stateless_json_and_transport_security(monkeypatch):
         "json_response",
         "transport_security",
     }
+
+
+@pytest.mark.parametrize("kind", ["value", "type"])
+def test_domain_errors_remain_builtin_compatible(kind):
+    from mapsmith.errors import DomainTypeError, DomainValueError
+
+    domain_type, builtin = (
+        (DomainValueError, ValueError) if kind == "value" else (DomainTypeError, TypeError)
+    )
+    with pytest.raises(builtin, match="expected domain failure"):
+        raise domain_type("expected domain failure")
+
+
+@pytest.mark.parametrize("kind", ["value", "type"])
+def test_domain_errors_become_readable_tool_errors(kind):
+    from mapsmith.errors import DomainTypeError, DomainValueError
+
+    domain_type = DomainValueError if kind == "value" else DomainTypeError
+    sentinel = f"actionable-{kind}-error"
+
+    def fail():
+        raise domain_type(sentinel)
+
+    with pytest.raises(ToolError) as caught:
+        server._invoke_tool(fail)
+    assert str(caught.value) == sentinel
+
+
+@pytest.mark.parametrize("error_type", [ValueError, TypeError, RuntimeError])
+def test_untrusted_errors_keep_sdk_sanitization(error_type):
+    sentinel = f"C:/private/{error_type.__name__}-sentinel"
+
+    def fail():
+        raise error_type(sentinel)
+
+    with pytest.raises(error_type) as caught:
+        server._invoke_tool(fail)
+    assert str(caught.value) == sentinel
+    assert not isinstance(caught.value, ToolError)
+
+
+def test_intentional_builtin_value_and_type_errors_are_domain_typed():
+    root = Path(__file__).resolve().parent.parent / "src" / "mapsmith"
+    violations = []
+    for path in sorted(root.rglob("*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Raise) or not isinstance(node.exc, ast.Call):
+                continue
+            if isinstance(node.exc.func, ast.Name) and node.exc.func.id in {"ValueError", "TypeError"}:
+                violations.append(f"{path.relative_to(root)}:{node.lineno}:{node.exc.func.id}")
+    assert violations == []
+
+
+def test_tool_wrapper_preserves_direct_function_and_registers_wrapper(monkeypatch):
+    registered = []
+
+    def register(**kwargs):
+        assert kwargs["annotations"] is server._READONLY
+
+        def decorate(wrapped):
+            registered.append(wrapped)
+            return wrapped
+
+        return decorate
+
+    monkeypatch.setattr(server.mcp, "tool", register)
+
+    def sample(value: str) -> str:
+        return value.upper()
+
+    returned = server._tool(annotations=server._READONLY)(sample)
+
+    assert returned is sample
+    assert returned("map") == "MAP"
+    assert len(registered) == 1
+    assert registered[0] is not sample
+    assert registered[0]("map") == "MAP"
+
+
+def test_synchronous_tool_invocations_are_serialized():
+    first_entered = threading.Event()
+    release_first = threading.Event()
+    second_entered = threading.Event()
+
+    def first():
+        first_entered.set()
+        if not release_first.wait(2):
+            raise TimeoutError("first invocation was not released")
+
+    def second():
+        second_entered.set()
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first_future = pool.submit(server._invoke_tool, first)
+        assert first_entered.wait(1)
+        second_future = pool.submit(server._invoke_tool, second)
+        assert not second_entered.wait(0.2)
+        release_first.set()
+        first_future.result(timeout=2)
+        second_future.result(timeout=2)
+    assert second_entered.is_set()

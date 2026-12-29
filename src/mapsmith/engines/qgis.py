@@ -11,6 +11,7 @@ import tempfile
 from typing import Any
 
 from .. import readers, stacks, verify, workspace
+from ..errors import DomainTypeError, DomainValueError
 from ..provenance import InputRecord, ProvenanceRecord
 
 ALGORITHMS = {"native:buffer"}
@@ -26,11 +27,11 @@ def process(
 ) -> dict[str, Any]:
     """Run a whitelisted QGIS algorithm, then write and verify with MapSmith."""
     if algorithm not in ALGORITHMS:
-        raise ValueError(f"algorithm must be one of {sorted(ALGORITHMS)}, got {algorithm!r}")
+        raise DomainValueError(f"algorithm must be one of {sorted(ALGORITHMS)}, got {algorithm!r}")
     if not math.isfinite(distance):
-        raise ValueError("distance must be finite")
+        raise DomainValueError("distance must be finite")
     if segments < 1:
-        raise ValueError("segments must be positive")
+        raise DomainValueError("segments must be positive")
     qgis_process = stacks._qgis_process()
     if not qgis_process:
         raise RuntimeError(
@@ -38,9 +39,9 @@ def process(
         )
     layer = readers.read_vector(input_path)
     if layer.crs is None:
-        raise ValueError(readers.no_crs_message(layer, f"{input_path} has no CRS"))
+        raise DomainValueError(readers.no_crs_message(layer, f"{input_path} has no CRS"))
     if layer.crs.is_geographic:
-        raise ValueError(
+        raise DomainValueError(
             "qgis_processing requires a projected CRS: buffer distance is in the "
             "input CRS's units, and degrees are not a defensible buffer geometry"
         )
@@ -114,7 +115,7 @@ def process(
                 raise RuntimeError(f"qgis_process reported errors: {errors}")
             returned = outcome.get("results", {}).get("OUTPUT")
             if not isinstance(returned, str):
-                raise TypeError("qgis_process returned no OUTPUT dataset")
+                raise DomainTypeError("qgis_process returned no OUTPUT dataset")
             if reason := workspace.nonlocal_reason(returned):
                 raise RuntimeError(f"qgis_process returned an unsafe output path: {reason}")
             if os.path.normcase(os.path.normpath(returned)) != os.path.normcase(

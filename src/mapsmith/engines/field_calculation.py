@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from .. import readers, sql_policy, verify, workspace
+from ..errors import DomainTypeError, DomainValueError
 from ..provenance import InputRecord, ProvenanceRecord
 from .duckdb_engine import _COPY_OPTIONS, _connect, _engine_info, _path_identity, _quote, _rel
 
@@ -69,13 +70,13 @@ class _GeoWkbType:
 
 def _quote_identifier(name: str) -> str:
     if not name:
-        raise ValueError("field_name must not be empty")
+        raise DomainValueError("field_name must not be empty")
     return f'"{name.replace(chr(34), chr(34) * 2)}"'
 
 
 def _statement(relation: str, field_name: str, expression: str, on_existing: str) -> str:
     if on_existing not in {"error", "replace"}:
-        raise ValueError("on_existing must be 'error' or 'replace'")
+        raise DomainValueError("on_existing must be 'error' or 'replace'")
     alias = _quote_identifier(field_name)
     if on_existing == "replace":
         return f"SELECT * REPLACE ({expression} AS {alias}) FROM {relation}"
@@ -91,54 +92,54 @@ def _validate_statement(
     relation: str | None = None,
 ) -> None:
     if on_existing not in {"error", "replace"}:
-        raise ValueError("on_existing must be 'error' or 'replace'")
+        raise DomainValueError("on_existing must be 'error' or 'replace'")
     if len(query) > _MAX_EXPRESSION_LENGTH:
-        raise ValueError("the calculate_field statement is too long")
+        raise DomainValueError("the calculate_field statement is too long")
     raw = con.execute("SELECT json_serialize_sql(?::VARCHAR)", [query]).fetchall()[0][0]
     tree = json.loads(raw)
     if tree.get("error"):
-        raise ValueError(f"invalid calculate_field expression: {tree.get('error_message', 'parse error')}")
+        raise DomainValueError(f"invalid calculate_field expression: {tree.get('error_message', 'parse error')}")
     statements = tree.get("statements") or []
     if len(statements) != 1:
-        raise ValueError("calculate_field accepts exactly one SELECT statement")
+        raise DomainValueError("calculate_field accepts exactly one SELECT statement")
     node = statements[0].get("node") or {}
     if node.get("type") != "SELECT_NODE" or node.get("modifiers"):
-        raise ValueError("calculate_field accepts only a plain SELECT")
+        raise DomainValueError("calculate_field accepts only a plain SELECT")
     if (node.get("cte_map") or {}).get("map"):
-        raise ValueError("calculate_field does not accept CTEs")
+        raise DomainValueError("calculate_field does not accept CTEs")
     for key in ("where_clause", "having", "qualify", "sample"):
         if node.get(key) is not None:
-            raise ValueError("calculate_field does not accept filters or sampling")
+            raise DomainValueError("calculate_field does not accept filters or sampling")
     if node.get("group_expressions") or node.get("group_sets"):
-        raise ValueError("calculate_field does not accept grouping")
+        raise DomainValueError("calculate_field does not accept grouping")
     if relation is not None:
         expected_raw = con.execute(
             "SELECT json_serialize_sql(?::VARCHAR)", [f"SELECT * FROM {relation}"]
         ).fetchall()[0][0]
         expected_from = json.loads(expected_raw)["statements"][0]["node"]["from_table"]
         if _without_query_locations(node.get("from_table")) != _without_query_locations(expected_from):
-            raise ValueError("the FROM relation does not match input_path")
+            raise DomainValueError("the FROM relation does not match input_path")
     elif (node.get("from_table") or {}).get("type") != "TABLE_FUNCTION":
-        raise ValueError("calculate_field accepts only a direct relation")
+        raise DomainValueError("calculate_field accepts only a direct relation")
     select_list = node.get("select_list") or []
     if on_existing == "error":
         if len(select_list) != 2 or select_list[0].get("class") != "STAR":
-            raise ValueError("calculate_field expects the source columns and one new field")
+            raise DomainValueError("calculate_field expects the source columns and one new field")
         expression = select_list[1]
         if expression.get("alias", "").lower() != field_name.lower():
-            raise ValueError("the calculated field alias does not match field_name")
+            raise DomainValueError("the calculated field alias does not match field_name")
         star = select_list[0]
         if star.get("replace_list") or star.get("exclude_list") or star.get("rename_list"):
-            raise ValueError("calculate_field does not accept star modifiers")
+            raise DomainValueError("calculate_field does not accept star modifiers")
     else:
         if len(select_list) != 1 or select_list[0].get("class") != "STAR":
-            raise ValueError("calculate_field expects one replacement field")
+            raise DomainValueError("calculate_field expects one replacement field")
         replacements = select_list[0].get("replace_list") or []
         if len(replacements) != 1 or replacements[0].get("key", "").lower() != field_name.lower():
-            raise ValueError("the replacement field does not match field_name")
+            raise DomainValueError("the replacement field does not match field_name")
         expression = replacements[0].get("value") or {}
     if _ast_node_count(expression) > _MAX_AST_NODES:
-        raise ValueError("the calculate_field expression has too many nodes")
+        raise DomainValueError("the calculate_field expression has too many nodes")
     _validate_expression(expression, columns)
 
 
@@ -163,33 +164,33 @@ def _without_query_locations(node: Any) -> Any:
 
 def _validate_expression(node: Any, columns: dict[str, tuple[str, str]], depth: int = 0) -> None:
     if depth > _MAX_AST_DEPTH:
-        raise ValueError("the calculate_field expression is nested too deeply")
+        raise DomainValueError("the calculate_field expression is nested too deeply")
     if not isinstance(node, dict):
-        raise TypeError("invalid node in calculate_field expression")
+        raise DomainTypeError("invalid node in calculate_field expression")
     kind = node.get("class")
     if kind == "COLUMN_REF":
         names = node.get("column_names") or []
         if len(names) != 1:
-            raise ValueError("calculate_field accepts only unqualified input columns")
+            raise DomainValueError("calculate_field accepts only unqualified input columns")
         matches = [
             (source_name, duckdb_type)
             for key, (source_name, duckdb_type) in columns.items()
             if key.lower() == names[0].lower() or source_name.lower() == names[0].lower()
         ]
         if len(matches) != 1:
-            raise ValueError(f"unknown or ambiguous input column {names[0]!r}")
+            raise DomainValueError(f"unknown or ambiguous input column {names[0]!r}")
         # An all-NULL column carries no values, so it cannot smuggle text into
         # an arithmetic expression; DuckDB 2.0 reports its type as "NULL".
         type_id = matches[0][1].upper().split("(", 1)[0].strip('"')
         if type_id not in _NUMERIC_TYPES | {"BOOLEAN", "NULL"}:
-            raise ValueError(f"column {names[0]!r} is not numeric or boolean")
+            raise DomainValueError(f"column {names[0]!r} is not numeric or boolean")
         return
     if kind == "CONSTANT":
         type_id, value = sql_policy._constant(node)
         if value is None:
             return
         if type_id not in _NUMERIC_TYPES | {"BOOLEAN"}:
-            raise ValueError("calculate_field accepts only numeric, boolean, and null constants")
+            raise DomainValueError("calculate_field accepts only numeric, boolean, and null constants")
         return
     if kind == "CAST":
         constant = sql_policy._constant(node.get("child"))
@@ -200,14 +201,14 @@ def _validate_expression(node: Any, columns: dict[str, tuple[str, str]], depth: 
             and constant[1] in {"t", "f"}
         ):
             return
-        raise ValueError("calculate_field accepts no explicit casts")
+        raise DomainValueError("calculate_field accepts no explicit casts")
     if kind == "FUNCTION":
         name = str(node.get("function_name", "")).lower()
         children = sql_policy._function_children(node)
         if node.get("schema") or node.get("catalog") or node.get("distinct"):
-            raise ValueError("calculate_field does not accept function modifiers")
+            raise DomainValueError("calculate_field does not accept function modifiers")
         if node.get("filter") is not None or (node.get("order_bys") or {}).get("orders"):
-            raise ValueError("calculate_field does not accept filtered or ordered functions")
+            raise DomainValueError("calculate_field does not accept filtered or ordered functions")
         if name in _ARITHMETIC and node.get("is_operator"):
             valid_arity = len(children) == 2 or (name in {"+", "-"} and len(children) == 1)
         elif name == "nullif":
@@ -216,37 +217,37 @@ def _validate_expression(node: Any, columns: dict[str, tuple[str, str]], depth: 
             # 1.5 rewrites IF() to CASE before serialization, 2.0 keeps it.
             valid_arity = len(children) == 3
         else:
-            raise ValueError(f"function {name!r} is not allowed in calculate_field")
+            raise DomainValueError(f"function {name!r} is not allowed in calculate_field")
         if not valid_arity:
-            raise ValueError(f"wrong arity for {name} in calculate_field")
+            raise DomainValueError(f"wrong arity for {name} in calculate_field")
         for child in children:
             _validate_expression(child, columns, depth + 1)
         return
     if kind == "COMPARISON":
         if node.get("type") not in _COMPARISONS:
-            raise ValueError("comparison is not allowed in calculate_field")
+            raise DomainValueError("comparison is not allowed in calculate_field")
         _validate_expression(node.get("left") or {}, columns, depth + 1)
         _validate_expression(node.get("right") or {}, columns, depth + 1)
         return
     if kind == "CONJUNCTION":
         if node.get("type") not in {"CONJUNCTION_AND", "CONJUNCTION_OR"}:
-            raise ValueError("conjunction is not allowed in calculate_field")
+            raise DomainValueError("conjunction is not allowed in calculate_field")
         for child in node.get("children") or []:
             _validate_expression(child, columns, depth + 1)
         return
     if kind == "OPERATOR":
         if node.get("type") not in _OPERATORS:
-            raise ValueError("operator is not allowed in calculate_field")
+            raise DomainValueError("operator is not allowed in calculate_field")
         children = node.get("children") or []
         if node.get("type") == "OPERATOR_COALESCE" and not children:
-            raise ValueError("COALESCE needs at least one argument")
+            raise DomainValueError("COALESCE needs at least one argument")
         for child in children:
             _validate_expression(child, columns, depth + 1)
         return
     if kind == "CASE":
         checks = node.get("case_checks") or []
         if not checks:
-            raise ValueError("CASE needs at least one WHEN branch")
+            raise DomainValueError("CASE needs at least one WHEN branch")
         for check in checks:
             _validate_expression(check.get("when_expr") or {}, columns, depth + 1)
             _validate_expression(check.get("then_expr") or {}, columns, depth + 1)
@@ -257,7 +258,7 @@ def _validate_expression(node: Any, columns: dict[str, tuple[str, str]], depth: 
         for key in ("input", "lower", "upper"):
             _validate_expression(node.get(key) or {}, columns, depth + 1)
         return
-    raise ValueError(f"{kind or 'unknown'} is not allowed in calculate_field")
+    raise DomainValueError(f"{kind or 'unknown'} is not allowed in calculate_field")
 
 
 def _source_schema(con: Any, relation: str) -> dict[str, tuple[str, str]]:
@@ -266,7 +267,7 @@ def _source_schema(con: Any, relation: str) -> dict[str, tuple[str, str]]:
     for name, duckdb_type, *_ in rows:
         key = name.lower()
         if key in columns:
-            raise ValueError(f"ambiguous input column {name!r}")
+            raise DomainValueError(f"ambiguous input column {name!r}")
         columns[key] = (name, str(duckdb_type).upper())
     return columns
 
@@ -367,9 +368,9 @@ def calculate_field(
 ) -> dict[str, Any]:
     """Create or replace one numeric or boolean field without changing features."""
     if on_existing not in {"error", "replace"}:
-        raise ValueError("on_existing must be 'error' or 'replace'")
+        raise DomainValueError("on_existing must be 'error' or 'replace'")
     if _path_identity(input_path) == _path_identity(output_path):
-        raise ValueError("calculate_field cannot overwrite its input")
+        raise DomainValueError("calculate_field cannot overwrite its input")
     workspace.guard(input_path, "input_path")
     workspace.guard(output_path, "output_path")
     readers.refuse_ambiguous_container(input_path)
@@ -377,19 +378,19 @@ def calculate_field(
     readers.refuse_costly_input(input_path)
     source_crs = verify.probe_crs(input_path)
     if source_crs == verify.UNKNOWN_CRS:
-        raise ValueError(f"{input_path} has no CRS, so calculate_field cannot preserve it")
+        raise DomainValueError(f"{input_path} has no CRS, so calculate_field cannot preserve it")
     relation = _rel(input_path)
     con = _connect()
     columns = _source_schema(con, relation)
     destination = field_name
     if on_existing == "error" and field_name.lower() in columns:
-        raise ValueError(f"field {field_name!r} already exists; use on_existing='replace'")
+        raise DomainValueError(f"field {field_name!r} already exists; use on_existing='replace'")
     if on_existing == "replace":
         if field_name.lower() not in columns:
-            raise ValueError(f"field {field_name!r} does not exist and cannot be replaced")
+            raise DomainValueError(f"field {field_name!r} does not exist and cannot be replaced")
         destination, destination_type = columns[field_name.lower()]
         if destination_type.startswith("GEOMETRY"):
-            raise ValueError("calculate_field cannot replace a geometry column")
+            raise DomainValueError("calculate_field cannot replace a geometry column")
     query = _statement(relation, destination, expression, on_existing)
     _validate_statement(query, con, columns, destination, on_existing, relation=relation)
     source_count = con.sql(f"SELECT count(*) FROM {relation}").fetchall()[0][0]

@@ -38,6 +38,8 @@ import re
 from collections.abc import Callable
 from typing import Any
 
+from .errors import DomainValueError
+
 # `--` to end of line, and `/* ... */` including newlines. Removed before
 # matching so `CREATE /*x*/ SECRET` cannot walk past the check — the audit used
 # exactly that trick against the redaction matcher.
@@ -212,7 +214,7 @@ def refuse_extension_loading_in_sql(query: str) -> None:
     for verb, name in _extension_statements(query):
         if name.lower() in allowed:
             continue
-        raise ValueError(
+        raise DomainValueError(
             f"this SQL would {verb} the DuckDB extension {name!r}, which MapSmith "
             f"refuses. An INSTALL downloads a native binary and runs it in this "
             f"process, and the statement was written by a model rather than by "
@@ -311,7 +313,7 @@ def refuse_unchecked_crs_and_paths(query: str, con: Any) -> None:
     raw = con.execute("SELECT json_serialize_sql(?::VARCHAR)", [query]).fetchall()[0][0]
     tree = json.loads(raw)
     if tree.get("error"):
-        raise ValueError(
+        raise DomainValueError(
             "under MAPSMITH_WORKSPACE, run_sql runs only SELECT statements that MapSmith can read "
             f"before they run ({tree.get('error_message', 'unreadable')}). Write the query as one or "
             "more SELECTs; to keep a result, pass output_path instead of COPY or CREATE TABLE."
@@ -344,7 +346,7 @@ def refuse_missing_gdal_layer(query: str, con: Any) -> None:
     tree = json.loads(raw)
     if tree.get("error"):
         if _LAYER_IN_TEXT.search(query):
-            raise ValueError(
+            raise DomainValueError(
                 "ST_Read(..., layer := …) is checked before it runs only inside a SELECT: DuckDB's spatial "
                 "extension crashes the process on a layer the dataset does not have. Write the query as a "
                 "SELECT, and pass output_path to keep the result."
@@ -358,7 +360,7 @@ def refuse_missing_gdal_layer(query: str, con: Any) -> None:
         path = _constant(children[0]) if children else None
         name = _constant(layer)
         if path is None or name is None or path[0] != "VARCHAR" or name[0] != "VARCHAR" or name[1] is None:
-            raise ValueError(
+            raise DomainValueError(
                 "ST_Read(..., layer := …) takes the path and the layer as literals, so the layer can be "
                 "checked before GDAL opens it: DuckDB's spatial extension crashes the process on a layer "
                 "the dataset does not have."
@@ -368,7 +370,7 @@ def refuse_missing_gdal_layer(query: str, con: Any) -> None:
         ).fetchall()
         names = list(layers[0][0]) if layers and layers[0][0] is not None else []
         if str(name[1]) not in names:
-            raise ValueError(
+            raise DomainValueError(
                 f"ST_Read: {path[1]} has no layer {name[1]!r} (its layers: {names}). Refused before running, "
                 "because DuckDB's spatial extension crashes the process on a missing layer."
             )
@@ -443,7 +445,7 @@ def _walk(
         name = str(node.get("function_name", "")).lower()
         children = _function_children(node)
         if name in _SQL_IN_A_STRING:
-            raise ValueError(
+            raise DomainValueError(
                 f"{name}() runs SQL held in a string, which MapSmith cannot read before it runs; "
                 "under MAPSMITH_WORKSPACE write the statement itself."
             )
@@ -451,7 +453,7 @@ def _walk(
             for child in children[1:]:
                 _check_crs_argument(name, child)
         if on_path is not None and _READER_NAME.search(name) and name not in _FILE_READERS:
-            raise ValueError(
+            raise DomainValueError(
                 f"run_sql cannot account for dataset reader {name}() in input_paths; "
                 "use a supported file reader so provenance can name every input"
             )
@@ -464,7 +466,7 @@ def _walk(
                             path, con, gdal=name in _GDAL_READERS and alias == "", on_path=on_path
                         )
                 elif alias == "open_options":
-                    raise ValueError(
+                    raise DomainValueError(
                         f"{name}(open_options := …) is refused under MAPSMITH_WORKSPACE: a GDAL open "
                         "option can name a file, and MapSmith does not check them. Read the dataset "
                         "without it."
@@ -589,7 +591,7 @@ def _check_crs_argument(function: str, child: Any) -> None:
         and _constant(child.get("child")) is not None
     ):
         return
-    raise ValueError(
+    raise DomainValueError(
         f"{function}() takes its coordinate systems as literals under MAPSMITH_WORKSPACE, such as "
         "'EPSG:32633': a CRS computed from a column or an expression cannot be checked before PROJ "
         "opens the files it names."
@@ -604,9 +606,9 @@ def _check_crs_text(where: str, text: str) -> None:
         # can fall back to the server cwd, so this context accepts no grid file.
         crs_policy.parse(text, allow_bare_files=False)
     except ValueError as exc:
-        raise ValueError(f"{where}: {exc}") from None
+        raise DomainValueError(f"{where}: {exc}") from None
     except Exception as exc:  # noqa: BLE001 - whatever pyproj raises: what MapSmith cannot read is not passed on
-        raise ValueError(
+        raise DomainValueError(
             f"{where}: PROJ could not read the coordinate system {text!r} ({exc}), and one MapSmith "
             "cannot check is not run."
         ) from None
@@ -620,7 +622,7 @@ def _literal_paths(function: str, child: Any) -> list[str]:
         items = [_constant(item) for item in _function_children(child)]
         if all(item is not None and item[0] == "VARCHAR" and item[1] is not None for item in items):
             return [str(item[1]) for item in items]  # type: ignore[index]
-    raise ValueError(
+    raise DomainValueError(
         f"{function}() takes its paths as literals under MAPSMITH_WORKSPACE ('data/parcels.gpkg', or "
         "a list of them): a path computed in SQL cannot be checked before the reader opens it."
     )
@@ -632,7 +634,7 @@ def _expand_paths(path: str, con: Any) -> list[str]:
     try:
         matches = [row[0] for row in con.execute("SELECT file FROM glob(?)", [path]).fetchall()]
     except Exception as exc:  # noqa: BLE001 - the sandbox refusing the pattern is a refusal here too
-        raise ValueError(f"'run_sql': the pattern {path!r} could not be expanded inside the workspace ({exc}).") from None
+        raise DomainValueError(f"'run_sql': the pattern {path!r} could not be expanded inside the workspace ({exc}).") from None
     return [str(match) for match in matches]
 
 
@@ -659,7 +661,7 @@ def _check_one_path(path: str, gdal: bool) -> None:
     workspace.guard(path, "run_sql")
     crs_policy.refuse_declared_in_file(path, allow_bare_files=False)
     if gdal and not crs_policy.srs_is_read_before_gdal(path):
-        raise ValueError(
+        raise DomainValueError(
             f"'run_sql': {path} would be opened by GDAL, which reads its coordinate system -- and a grid "
             "file it names, wherever that is -- before MapSmith can check it. Under MAPSMITH_WORKSPACE "
             "run_sql reads through GDAL only the formats whose coordinate system MapSmith reads first, "
@@ -704,7 +706,7 @@ def refuse_credentials_in_sql(query: str) -> None:
             # there onto disk, since a plan manifest records step errors. The
             # message that refuses a credential must not be how it escapes.
             quoted = redact_secrets(match.group(0).strip())
-            raise ValueError(
+            raise DomainValueError(
                 f"this SQL configures {what} ({quoted!r}), which MapSmith "
                 "refuses: the statement is written by the model and recorded verbatim in "
                 "the provenance manifest, which is meant to be shared. Configure "

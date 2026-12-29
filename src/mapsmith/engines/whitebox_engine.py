@@ -29,6 +29,7 @@ import shapely
 from pyproj import CRS
 
 from .. import crs_policy, grid, limits, readers, verify, workspace
+from ..errors import DomainValueError
 from ..provenance import InputRecord, ProvenanceRecord, alignment_decisions
 from . import interpolation
 
@@ -265,7 +266,7 @@ def _same_grid_as_gdal(dem: Any, source: str, declared_as: str) -> None:
         math.isclose(float(meta.west), west, rel_tol=1e-9, abs_tol=1e-6)
         and math.isclose(float(meta.north), north, rel_tol=1e-9, abs_tol=1e-6)
     ):
-        raise ValueError(
+        raise DomainValueError(
             f"the terrain engine read {declared_as} as a grid of "
             f"{actual[0]} x {actual[1]} cells with its north-west corner at "
             f"({meta.west}, {meta.north}), where the file says "
@@ -303,7 +304,7 @@ def _read_dem(wbe: Any, dem_path: str):
         epsg = dem.crs_epsg()
         wkt = dem.crs_wkt()
         if not epsg and not wkt:
-            raise ValueError(
+            raise DomainValueError(
                 f"{dem_path} has no CRS — terrain analysis needs one to be meaningful. "
                 "Assign the correct CRS to the source raster first."
             )
@@ -442,9 +443,9 @@ def hillshade(
     """Shaded relief from a DEM (values scaled 0-32767, nodata preserved)."""
     wb = _require()
     if not 0.0 <= azimuth <= 360.0:
-        raise ValueError(f"azimuth must be in [0, 360] degrees, got {azimuth}")
+        raise DomainValueError(f"azimuth must be in [0, 360] degrees, got {azimuth}")
     if not 0.0 <= altitude <= 90.0:
-        raise ValueError(f"altitude must be in [0, 90] degrees, got {altitude}")
+        raise DomainValueError(f"altitude must be in [0, 90] degrees, got {altitude}")
 
     wbe = wb.WbEnvironment()
     wbe.verbose = False
@@ -515,7 +516,7 @@ def slope(
     are exact on an ideal plane.
     """
     if units not in SLOPE_UNITS:
-        raise ValueError(f"units must be one of {sorted(SLOPE_UNITS)}, got '{units}'")
+        raise DomainValueError(f"units must be one of {sorted(SLOPE_UNITS)}, got '{units}'")
     bounds = {
         "degrees": (0.0, 90.0),
         "radians": (0.0, math.pi / 2),
@@ -579,7 +580,7 @@ def _derivative(
     wbe.verbose = False
     with _read_dem(wbe, dem_path) as (dem, crs, geographic, input_note):
         if geographic:
-            raise ValueError(
+            raise DomainValueError(
                 f"{operation} on a geographic CRS mixes degree cells with meter "
                 "elevations and returns plausible but wrong values everywhere. "
                 "Reproject the DEM to a projected CRS first (e.g. its UTM zone)."
@@ -634,13 +635,13 @@ def flow_accumulation(
     wb = _require()
     valid_types = {"cells", "sca"}
     if out_type not in valid_types:
-        raise ValueError(f"out_type must be one of {sorted(valid_types)}, got '{out_type}'")
+        raise DomainValueError(f"out_type must be one of {sorted(valid_types)}, got '{out_type}'")
 
     wbe = wb.WbEnvironment()
     wbe.verbose = False
     with _read_dem(wbe, dem_path) as (dem, crs, geographic, input_note):
         if out_type == "sca" and geographic:
-            raise ValueError(
+            raise DomainValueError(
                 "specific catchment area needs a projected CRS (it divides by cell width, "
                 "which is degrees here). Reproject the DEM to a projected CRS first "
                 "(e.g. a UTM zone via reproject workflows), or use out_type='cells'."
@@ -710,12 +711,12 @@ def watershed(
     wb = _require()
     points = readers.read_vector(pour_points_path)
     if points.crs is None:
-        raise ValueError(readers.no_crs_message(
+        raise DomainValueError(readers.no_crs_message(
             points, f"{pour_points_path} has no CRS — cannot place pour points on the DEM."
         ))
     geom_types = set(points.geom_type.dropna().unique())
     if not geom_types.issubset({"Point"}):
-        raise ValueError(f"pour points must be Point geometries, got {sorted(geom_types)}")
+        raise DomainValueError(f"pour points must be Point geometries, got {sorted(geom_types)}")
 
     wbe = wb.WbEnvironment()
     wbe.verbose = False
@@ -818,11 +819,11 @@ def focal_statistics(
     """
     wb = _require()
     if statistic not in FOCAL_STATISTICS:
-        raise ValueError(
+        raise DomainValueError(
             f"statistic must be one of {sorted(FOCAL_STATISTICS)}, got {statistic!r}"
         )
     if window < 3 or window % 2 == 0:
-        raise ValueError(
+        raise DomainValueError(
             f"window must be an odd number of cells, at least 3, got {window}. "
             "An even window has no centre cell and shifts the result by half a "
             "cell against its input."
@@ -903,7 +904,7 @@ def extract_streams(
     """
     wb = _require()
     if threshold <= 0:
-        raise ValueError(
+        raise DomainValueError(
             f"threshold must be positive, got {threshold}. With 0 every cell that "
             "drains anything becomes a stream, which is the whole DEM."
         )
@@ -1061,7 +1062,7 @@ def curvature(
     with metre elevations make the second derivative wrong everywhere.
     """
     if kind not in CURVATURE_KINDS:
-        raise ValueError(
+        raise DomainValueError(
             f"kind must be one of {sorted(CURVATURE_KINDS)}, got {kind!r}. There is no "
             "default: profile curvature is along the slope and plan curvature is across "
             "it, and they answer opposite questions about the same cell."
@@ -1109,17 +1110,17 @@ def flow_direction(
     recorded and `encoding` is refused rather than ignored.
     """
     if method not in FLOW_DIRECTION_METHODS:
-        raise ValueError(
+        raise DomainValueError(
             f"method must be one of {sorted(FLOW_DIRECTION_METHODS)}, got {method!r}"
         )
     if encoding not in POINTER_ENCODINGS:
-        raise ValueError(
+        raise DomainValueError(
             f"encoding must be one of {sorted(POINTER_ENCODINGS)}, got {encoding!r}"
         )
     tool = FLOW_DIRECTION_METHODS[method]
     coded = method in ("d8", "rho8")
     if encoding != "northeast_first" and not coded:
-        raise ValueError(
+        raise DomainValueError(
             f"encoding={encoding!r} is meaningless for method={method!r}: {method} writes "
             "continuous aspect-like values, not direction codes, so there is no table to "
             "choose. Use method='d8' or 'rho8', or leave the default encoding."
@@ -1196,7 +1197,7 @@ def euclidean_distance(input_path: str, output_path: str) -> dict[str, Any]:
     wbe.verbose = False
     with _read_dem(wbe, input_path) as (source, crs, geographic, input_note):
         if geographic:
-            raise ValueError(
+            raise DomainValueError(
                 "euclidean_distance on a geographic CRS would measure in degrees, which "
                 "is not a length: a degree of longitude is 111 km at the equator and "
                 "83 km in Rome. Reproject to a projected CRS first."
@@ -1277,11 +1278,11 @@ def viewshed(
     """
     wb = _require()
     if station_height < 0:
-        raise ValueError(f"station_height must be zero or positive, got {station_height}")
+        raise DomainValueError(f"station_height must be zero or positive, got {station_height}")
 
     stations = readers.read_vector(stations_path)
     if stations.crs is None:
-        raise ValueError(
+        raise DomainValueError(
             readers.no_crs_message(
                 stations, f"{stations_path} has no CRS — cannot place the observing "
                 "stations on the DEM."
@@ -1289,11 +1290,11 @@ def viewshed(
         )
     kinds = set(stations.geom_type.dropna().unique())
     if not kinds.issubset({"Point"}):
-        raise ValueError(
+        raise DomainValueError(
             f"observing stations must be Point geometries, got {sorted(kinds)}"
         )
     if stations.empty:
-        raise ValueError(
+        raise DomainValueError(
             f"{stations_path} holds no stations, so there is nothing to see from. "
             "The output would be a grid of zeros, which is not the same answer as "
             "'nothing is visible'."
@@ -1303,7 +1304,7 @@ def viewshed(
     wbe.verbose = False
     with _read_dem(wbe, dem_path) as (dem, crs, geographic, input_note):
         if geographic:
-            raise ValueError(
+            raise DomainValueError(
                 "viewshed on a geographic CRS would compare a station height in the "
                 "DEM's Z unit against cell sizes in degrees, so the horizon lands at "
                 "the wrong distance. Reproject the DEM to a projected CRS first."
@@ -1415,9 +1416,9 @@ def idw_interpolation(
     """
     wb = _require()
     if isinstance(cell_size, bool) or not (cell_size > 0 and math.isfinite(cell_size)):
-        raise ValueError(f"cell_size must be positive and finite, got {cell_size}")
+        raise DomainValueError(f"cell_size must be positive and finite, got {cell_size}")
     if not field_name or not str(field_name).strip():
-        raise ValueError(
+        raise DomainValueError(
             "field_name is required: whitebox interpolates FID by default, which "
             "produces a smooth and meaningless surface of row numbers, with no warning."
         )
@@ -1427,7 +1428,7 @@ def idw_interpolation(
     # wrong artifact.
     layer = readers.read_vector(points_path)
     if layer.crs is None:
-        raise ValueError(
+        raise DomainValueError(
             readers.no_crs_message(
                 layer,
                 f"{points_path} declares no CRS, so the distances IDW weights by "
@@ -1436,7 +1437,7 @@ def idw_interpolation(
         )
     crs = layer.crs
     if crs.is_geographic:
-        raise ValueError(
+        raise DomainValueError(
             "idw_interpolation on a geographic CRS would weight samples by a distance "
             "in degrees, which is not a distance: a degree of longitude is 111 km at "
             "the equator and 83 km in Rome, so the weighting comes out anisotropic by "
@@ -1447,11 +1448,11 @@ def idw_interpolation(
         layer, field_name, points_path, cell_size, "idw_interpolation"
     )
     if not (radius >= 0 and math.isfinite(radius)):
-        raise ValueError(f"radius must be zero or a positive finite distance, got {radius}")
+        raise DomainValueError(f"radius must be zero or a positive finite distance, got {radius}")
     if min_points < 0:
-        raise ValueError(f"min_points must be zero or more, got {min_points}")
+        raise DomainValueError(f"min_points must be zero or more, got {min_points}")
     if min_points > len(values):
-        raise ValueError(
+        raise DomainValueError(
             f"min_points={min_points} asks every cell for more samples than the "
             f"{len(values)} that {points_path} holds."
         )
@@ -1536,18 +1537,18 @@ def rbf_interpolation(
     """Exact Gaussian radial-basis interpolation from validated point samples."""
     interpolation._refuse_sidecars(output_path)
     if isinstance(cell_size, bool) or not (cell_size > 0 and math.isfinite(cell_size)):
-        raise ValueError(f"cell_size must be positive and finite, got {cell_size}")
+        raise DomainValueError(f"cell_size must be positive and finite, got {cell_size}")
     if isinstance(weight, bool) or not (weight > 0 and math.isfinite(weight)):
-        raise ValueError(f"weight must be positive and finite, got {weight}")
+        raise DomainValueError(f"weight must be positive and finite, got {weight}")
     if isinstance(radius, bool) or not (radius >= 0 and math.isfinite(radius)):
-        raise ValueError(f"radius must be zero or a positive finite distance, got {radius}")
+        raise DomainValueError(f"radius must be zero or a positive finite distance, got {radius}")
     if isinstance(min_points, bool) or not isinstance(min_points, int) or min_points < 0:
-        raise ValueError(f"min_points must be a non-negative integer, got {min_points}")
+        raise DomainValueError(f"min_points must be a non-negative integer, got {min_points}")
     if not field_name or not str(field_name).strip():
-        raise ValueError("field_name is required: name the attribute to interpolate.")
+        raise DomainValueError("field_name is required: name the attribute to interpolate.")
     layer = readers.read_vector(points_path)
     if layer.crs is None:
-        raise ValueError(
+        raise DomainValueError(
             readers.no_crs_message(
                 layer,
                 f"{points_path} declares no CRS, so RBF distances and cell size mean nothing.",
@@ -1555,12 +1556,12 @@ def rbf_interpolation(
         )
     crs = layer.crs
     if crs.is_geographic:
-        raise ValueError(
+        raise DomainValueError(
             "rbf_interpolation on a geographic CRS would solve distances in degrees. "
             "Reproject to a projected CRS first."
         )
     if not crs.is_projected:
-        raise ValueError(
+        raise DomainValueError(
             f"rbf_interpolation needs a projected CRS, and {points_path} is in "
             f"{verify.crs_label(crs)}, which is neither projected nor geographic."
         )
@@ -1576,7 +1577,7 @@ def rbf_interpolation(
         "rbf_interpolation",
     )
     if np.any(np.abs(heights - (-32768.0)) <= 1.0):
-        raise ValueError(
+        raise DomainValueError(
             "rbf_interpolation refuses measurements within 1.0 of Whitebox nodata "
             "-32768, because they could be masked as empty cells"
         )
@@ -1821,15 +1822,15 @@ def contour_lines(
     """
     wb = _require()
     if interval <= 0:
-        raise ValueError(f"interval must be positive, got {interval}")
+        raise DomainValueError(f"interval must be positive, got {interval}")
     if smoothing < 0:
-        raise ValueError(f"smoothing must be zero or positive, got {smoothing}")
+        raise DomainValueError(f"smoothing must be zero or positive, got {smoothing}")
 
     wbe = wb.WbEnvironment()
     wbe.verbose = False
     with _read_dem(wbe, dem_path) as (dem, crs, geographic, input_note):
         if geographic:
-            raise ValueError(
+            raise DomainValueError(
                 "contour_lines on a geographic CRS would place vertices in degrees "
                 "while the interval is a height, so the contours come back stretched "
                 "by the latitude. Reproject the DEM to a projected CRS first."
@@ -1872,7 +1873,7 @@ def contour_lines(
             lines = readers.read_vector(str(written))
 
     if lines.empty:
-        raise ValueError(
+        raise DomainValueError(
             f"no contour crosses this DEM at an interval of {interval} from a base "
             f"of {base}. The surface spans less than one interval, or the base is "
             "outside its range."

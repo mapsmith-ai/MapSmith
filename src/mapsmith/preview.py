@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any
 
 from . import readers, verify
+from .errors import DomainValueError
 
 MAX_FEATURES = 2000
 MAX_RASTER_PX = 512
@@ -82,11 +83,11 @@ def vector_preview(path: str, max_features: int = MAX_FEATURES) -> dict[str, Any
     """
     gdf, total, native_bounds = _read_vector_capped(path, max_features)
     if gdf.crs is None:
-        raise ValueError(readers.no_crs_message(
+        raise DomainValueError(readers.no_crs_message(
             gdf, f"{path} has no CRS — cannot place it on a map. Assign a CRS first."
         ))
     if total == 0 or native_bounds is None:
-        raise ValueError(f"{path} has no features — nothing to preview.")
+        raise DomainValueError(f"{path} has no features — nothing to preview.")
     truncated = total > max_features
     original_crs = _crs_label(gdf.crs)
 
@@ -170,7 +171,7 @@ def raster_preview(path: str, max_px: int = MAX_RASTER_PX) -> dict[str, Any]:
 
     with rasterio.open(path) as ds:
         if ds.crs is None:
-            raise ValueError(
+            raise DomainValueError(
                 f"{path} has no CRS — cannot place it on a map. Assign a CRS first."
             )
         scale = max(1, max(ds.height, ds.width) // max_px)
@@ -248,7 +249,7 @@ def map_preview(
     resolution are halved (deterministically) until it fits or hits the floor.
     """
     if not paths:
-        raise ValueError("pass at least one dataset path to preview")
+        raise DomainValueError("pass at least one dataset path to preview")
     features_cap = max_features
     features_floor = min(50, max_features)  # never raise a cap the caller lowered
     raster_px = MAX_RASTER_PX

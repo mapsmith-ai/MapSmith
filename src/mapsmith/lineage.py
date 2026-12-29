@@ -63,6 +63,7 @@ from itertools import islice
 from pathlib import Path
 from typing import Any
 
+from .errors import DomainValueError
 from .provenance import (
     dataset_sha256,
     dataset_size,
@@ -886,12 +887,12 @@ def lineage(
     # and on Windows `:` in a name opens an alternate data stream of another file
     # (0.8.0 audit). A layer name never needs one, nor a control character.
     if layer and (":" in layer or any(ord(c) < 32 for c in layer)):
-        raise ValueError(
+        raise DomainValueError(
             f"layer={layer!r} contains ':' or a control character, which no geodatabase "
             "layer name holds"
         )
     if layer and not is_container:
-        raise ValueError(
+        raise DomainValueError(
             f"layer={layer!r} was given for {output_path}, which is not a directory "
             "container: a layer names a dataset inside a file geodatabase (.gdb)"
         )

@@ -43,6 +43,8 @@ import re
 import tempfile
 from pathlib import Path
 
+from .errors import DomainValueError
+
 _URI_SCHEME = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*://")
 
 #: Windows reserves these names in every directory, with or without an
@@ -223,7 +225,7 @@ def refuse_remote_in_sql(query: str) -> None:
         return
     match = _REMOTE_IN_TEXT.search(query)
     if match:
-        raise ValueError(
+        raise DomainValueError(
             f"this SQL names a remote path ({match.group(0)!r}), which is refused "
             "by default: the statement comes from the model, and GDAL would fetch "
             "it in-process. Set MAPSMITH_ALLOW_REMOTE=1 to allow remote reads, or "
@@ -250,13 +252,13 @@ def guard(path: str, arg: str) -> str:
     the caller's exact strings in provenance)."""
     reason = hard_refusal_reason(path)
     if reason:
-        raise ValueError(f"'{arg}': {reason}: {path}")
+        raise DomainValueError(f"'{arg}': {reason}: {path}")
     reason = remote_reason(path)
     if reason:
-        raise ValueError(f"'{arg}': {reason}: {path}")
+        raise DomainValueError(f"'{arg}': {reason}: {path}")
     ws = root()
     if ws is not None and is_outside(path, ws):
-        raise ValueError(
+        raise DomainValueError(
             f"'{arg}' resolves outside MAPSMITH_WORKSPACE ({ws}): {path}. "
             "Use a path inside the workspace (relative paths resolve against "
             "the server's working directory, so prefer absolute ones)."
@@ -282,14 +284,14 @@ def derived_path(output_path: str | Path, suffix: str, *, for_write: bool = Fals
     raw = f"{output_path}{suffix}"
     reason = hard_refusal_reason(raw) or remote_reason(raw)
     if reason:
-        raise ValueError(f"derived sidecar is not allowed: {reason}: {raw}")
+        raise DomainValueError(f"derived sidecar is not allowed: {reason}: {raw}")
     path = Path(raw)
     ws = root()
     if ws is not None and is_outside(raw, ws):
-        raise ValueError(f"derived sidecar resolves outside MAPSMITH_WORKSPACE ({ws}): {raw}")
+        raise DomainValueError(f"derived sidecar resolves outside MAPSMITH_WORKSPACE ({ws}): {raw}")
     if path.is_symlink():
         action = "writing" if for_write else "reading"
-        raise ValueError(f"derived sidecar symbolic links are not allowed for {action}: {raw}")
+        raise DomainValueError(f"derived sidecar symbolic links are not allowed for {action}: {raw}")
     return path
 
 
@@ -297,7 +299,7 @@ def write_text_atomic(path: Path, text: str) -> None:
     """Replace a validated text sidecar without following its destination link."""
     ws = root()
     if path.is_symlink() or (ws is not None and is_outside(str(path), ws)):
-        raise ValueError(f"refusing to write an unsafe derived sidecar: {path}")
+        raise DomainValueError(f"refusing to write an unsafe derived sidecar: {path}")
     temporary: Path | None = None
     try:
         with tempfile.NamedTemporaryFile(

@@ -15,6 +15,8 @@ from __future__ import annotations
 from enum import Enum
 from functools import cache
 
+from ..errors import DomainValueError
+
 
 class Workload(str, Enum):
     SQL = "sql"                # filters, aggregations, ad-hoc SQL
@@ -161,7 +163,7 @@ def spatial_join_routed(
     from . import duckdb_engine, vector
 
     if engine not in SPATIAL_JOIN_ENGINES:
-        raise ValueError(f"engine must be one of {sorted(SPATIAL_JOIN_ENGINES)}, got {engine!r}")
+        raise DomainValueError(f"engine must be one of {sorted(SPATIAL_JOIN_ENGINES)}, got {engine!r}")
     chosen = pick(Workload.HEAVY_JOIN, engine)
     if chosen == "duckdb" and not duckdb_engine.supports_inputs(left_path, right_path):
         chosen = "geopandas"  # the DuckDB fast path is GeoParquet-only
@@ -170,7 +172,7 @@ def spatial_join_routed(
         right_crs = verify.probe_crs(right_path)
         if left_crs == verify.UNKNOWN_CRS or left_crs != right_crs:
             if engine != "auto":
-                raise ValueError(
+                raise DomainValueError(
                     f"engine '{chosen}' requires both inputs in the same CRS "
                     f"(got {left_crs} vs {right_crs}). Reproject first, or use "
                     "engine='auto' for the aligning GeoPandas path."

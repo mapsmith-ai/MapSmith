@@ -8,7 +8,7 @@ All notable changes to MapSmith are documented here, in the format of
 
 ### Changed
 
-- Migrated the server boundary to MCP SDK 2.4.1 (`MCPServer`), preserving the 30-tool surface, MCP Apps panel, stdio and stateless Streamable HTTP contracts. Stable MCP Tasks remain a separate increment and are not advertised by this change.
+- Migrated the server boundary to MCP SDK 2.4.1 (`MCPServer`), preserving the 30-tool surface, MCP Apps panel, stdio and stateless Streamable HTTP contracts. Expected MapSmith failures keep their actionable messages through dedicated domain exceptions; unexpected library and internal failures remain sanitized. Synchronous MCP calls retain SDK 1's serial execution rather than admitting unverified concurrent engine access. Stable MCP Tasks remain a separate increment and are not advertised by this change.
 
 - Records keep declaring `spec_version` `1.0.0-draft.12`.
 

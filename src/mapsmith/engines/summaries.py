@@ -38,6 +38,7 @@ import numpy as np
 import shapely
 
 from .. import datum, readers, verify
+from ..errors import DomainValueError
 from .network import _unit
 from .spatial_stats import WEIGHT_SCHEMES, _normal_tail, _prepare, _weights
 
@@ -90,14 +91,14 @@ def summarize_field(
     wanted = list(statistics) if statistics else list(STATISTICS)
     unknown = [name for name in wanted if name not in STATISTICS]
     if unknown:
-        raise ValueError(
+        raise DomainValueError(
             f"unknown statistic(s) {unknown}. Available: {list(STATISTICS)}"
         )
 
     gdf = readers.read_vector(input_path)
     for column in (field, group_by):
         if column is not None and column not in gdf.columns:
-            raise ValueError(
+            raise DomainValueError(
                 f"{input_path} has no column {column!r}. Columns: "
                 f"{sorted(c for c in gdf.columns if c != gdf.geometry.name)}"
             )
@@ -105,7 +106,7 @@ def summarize_field(
     series = gdf[field]
     numeric = series.map(lambda v: isinstance(v, int | float) and not isinstance(v, bool))
     if not numeric[series.notna()].all():
-        raise ValueError(
+        raise DomainValueError(
             f"column {field!r} holds values that are not numbers, so a sum or a mean "
             "of it would be meaningless. Summarise a numeric column, or count rows "
             "per category with group_by."
@@ -176,12 +177,12 @@ def spatial_autocorrelation(
     a majority of them is refused rather than reported.
     """
     if weights not in WEIGHT_SCHEMES:
-        raise ValueError(f"weights must be one of {list(WEIGHT_SCHEMES)}, got {weights!r}")
+        raise DomainValueError(f"weights must be one of {list(WEIGHT_SCHEMES)}, got {weights!r}")
 
     gdf = _prepare(input_path, "spatial_autocorrelation", value_field)
     n = len(gdf)
     if n < 3:
-        raise ValueError(
+        raise DomainValueError(
             f"Moran's I needs at least 3 features to mean anything; {input_path} has {n}."
         )
 
@@ -189,7 +190,7 @@ def spatial_autocorrelation(
     deviations = values - values.mean()
     denominator = float((deviations**2).sum())
     if denominator == 0:
-        raise ValueError(
+        raise DomainValueError(
             f"every feature has the same value in {value_field!r}, so there is no "
             "variation for a spatial pattern to be in. Moran's I is undefined here, "
             "not zero."
@@ -198,7 +199,7 @@ def spatial_autocorrelation(
     neighbourhoods = _weights(gdf, weights, distance_band)
     isolated = sum(1 for row in neighbourhoods if not row)
     if isolated > n // 2:
-        raise ValueError(
+        raise DomainValueError(
             f"{isolated} of {n} feature(s) have no neighbours under weights="
             f"{weights!r}, so most of the layer contributes nothing to the "
             "statistic and what comes back would not be a measure of this map. "
@@ -288,7 +289,7 @@ def nearest_neighbour_index(
     """
     gdf = _prepare(input_path, "nearest_neighbour_index")
     if gdf.crs.is_geographic:
-        raise ValueError(
+        raise DomainValueError(
             f"{input_path} is in a geographic CRS ({verify.crs_label(gdf.crs)}), so "
             "distances would be in degrees and the area in square degrees — the "
             "ratio would be a number with no meaning. Reproject to a projected CRS "
@@ -302,7 +303,7 @@ def nearest_neighbour_index(
     # operation refuses it, because which n is meant is the caller's decision.
     missing = gdf.geometry.isna() | gdf.geometry.is_empty
     if missing.any():
-        raise ValueError(
+        raise DomainValueError(
             f"{input_path} has {int(missing.sum())} feature(s) with no or an empty "
             "geometry. A point with no position has no nearest neighbour, and counting "
             "it in the number of points would change R; remove those features first."
@@ -310,14 +311,14 @@ def nearest_neighbour_index(
     points = gdf.geometry.representative_point()
     n = len(points)
     if n < 3:
-        raise ValueError(
+        raise DomainValueError(
             f"the nearest-neighbour index needs at least 3 points; {input_path} has {n}."
         )
 
     if area_path is not None:
         boundary = readers.read_vector(area_path)
         if boundary.crs is None:
-            raise ValueError(f"{area_path} has no CRS, so its area cannot be trusted.")
+            raise DomainValueError(f"{area_path} has no CRS, so its area cannot be trusted.")
         # The study area comes out of THIS reprojection, density is n/area,
         # and R is a ratio against a distance derived from density -- so a
         # ballpark here does not decorate the answer, it moves the verdict
@@ -338,7 +339,7 @@ def nearest_neighbour_index(
             "which understates clustering"
         )
     if area <= 0:
-        raise ValueError(
+        raise DomainValueError(
             "the study area came out as zero, so R cannot be computed. Points on a "
             "single line have no hull area: pass area_path with the boundary they "
             "were sampled within."
@@ -547,10 +548,10 @@ def compare_layers(
 
     for name, frame, path in (("first", left, input_path), ("second", right, other_path)):
         if key_field not in frame.columns:
-            raise ValueError(f"the {name} layer ({path}) has no column {key_field!r}.")
+            raise DomainValueError(f"the {name} layer ({path}) has no column {key_field!r}.")
         duplicates = int(frame[key_field].duplicated().sum())
         if duplicates:
-            raise ValueError(
+            raise DomainValueError(
                 f"{path} has {duplicates} repeated value(s) in {key_field!r}, so it "
                 "does not identify a feature and the comparison would pair rows "
                 "arbitrarily."

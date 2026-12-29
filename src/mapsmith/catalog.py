@@ -24,6 +24,8 @@ import math
 import re
 from typing import Any
 
+from .errors import DomainValueError
+
 OPERATIONS: list[dict[str, Any]] = [
     {
         "name": "describe_dataset",
@@ -5755,7 +5757,7 @@ def geometry_families(value: str | list[str] | tuple[str, ...] | None) -> set[st
     for item in items:
         family = _family_of(item)
         if family is None:
-            raise ValueError(
+            raise DomainValueError(
                 f"geometry must be one of {sorted(GEOMETRY_FAMILIES)} (or a geometry type "
                 f"such as 'MultiPolygon' or '3D Point'), got {item!r}. If you are not "
                 "sure what the layer holds, leave geometry out: an undeclared geometry "
@@ -5850,17 +5852,17 @@ def applicable(
     moment it is needed.
     """
     if input_kind is not None and input_kind not in APPLICABILITY_KINDS:
-        raise ValueError(
+        raise DomainValueError(
             f"input_kind must be one of {sorted(APPLICABILITY_KINDS)}, got {input_kind!r}"
         )
     if produces is not None and produces not in PRODUCES_KINDS:
-        raise ValueError(
+        raise DomainValueError(
             f"produces must be one of {sorted(PRODUCES_KINDS)}, got {produces!r}"
         )
     held = geometry_families(geometry)
     known_categories = {op["category"] for op in OPERATIONS}
     if category is not None and category not in known_categories:
-        raise ValueError(
+        raise DomainValueError(
             f"category must be one of {sorted(known_categories)}, got {category!r}"
         )
     kept = []
@@ -6109,7 +6111,7 @@ def search(
     says which one ran.
     """
     if engine not in SEARCH_ENGINES:
-        raise ValueError(f"engine must be one of {list(SEARCH_ENGINES)}, got {engine!r}")
+        raise DomainValueError(f"engine must be one of {list(SEARCH_ENGINES)}, got {engine!r}")
     # `category` is NOT passed. It orders the survivors further down instead of
     # removing them: it is the one facet the caller has to guess about our own
     # taxonomy, and a wrong guess would delete the right answer in silence. See
@@ -6290,4 +6292,4 @@ def describe_operation(name: str) -> dict[str, Any]:
             return dict(op)
     suggestions = [op["name"] for op, _ in rank(name, limit=3)]
     hint = f" Did you mean: {', '.join(suggestions)}?" if suggestions else ""
-    raise ValueError(f"Unknown operation '{name}'.{hint} Use list_operations to search.")
+    raise DomainValueError(f"Unknown operation '{name}'.{hint} Use list_operations to search.")

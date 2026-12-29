@@ -31,6 +31,7 @@ import pandas as pd
 import shapely
 
 from .. import grid, limits, readers, verify
+from ..errors import DomainValueError
 from ..provenance import InputRecord, ProvenanceRecord
 
 #: How many of a layer's field names a refusal quotes. They are the file's, not
@@ -83,7 +84,7 @@ def _refuse_sidecars(output_path: str) -> None:
     """
     present = [suffix for suffix in _SIDECARS if Path(f"{output_path}{suffix}").exists()]
     if present:
-        raise ValueError(
+        raise DomainValueError(
             f"{output_path} has {present} beside it: GDAL would read the raster "
             "through them, and the record would describe a file no reader sees. "
             "Remove them, or write to another path."
@@ -123,13 +124,13 @@ def sample_values(
     """
     geometry = layer.geometry
     if len(layer) and (geometry.isna().any() or geometry.is_empty.any()):
-        raise ValueError(
+        raise DomainValueError(
             f"{points_path} has rows with no point geometry; {operation} refuses "
             "rather than leave their values out. Drop them with select_features first."
         )
     other = sorted(set(geometry.geom_type) - {"Point", "MultiPoint"})
     if other:
-        raise ValueError(
+        raise DomainValueError(
             f"{operation} reads point layers, and {points_path} holds {other}. "
             "A value belongs to a location: take centroid_layer or point_on_surface "
             "first, and say which."
@@ -139,7 +140,7 @@ def sample_values(
         int(shapely.get_num_coordinates(geometry.values).sum()), operation
     )
     if len(layer) and not np.isfinite(shapely.get_coordinates(geometry.values)).all():
-        raise ValueError(
+        raise DomainValueError(
             f"{points_path} has points whose coordinates are not finite numbers."
         )
     geometry_name = layer.geometry.name
@@ -153,23 +154,23 @@ def sample_values(
         )
         more = len(numeric) - _FIELDS_QUOTED
         listed = f"{numeric[:_FIELDS_QUOTED]}" + (f" and {more} more" if more > 0 else "")
-        raise ValueError(
+        raise DomainValueError(
             f"field {field_name!r} is not present in {points_path}; its numeric "
             f"fields are {listed}. {operation} refuses rather than interpolate "
             "something else in its place."
         )
     series = layer[field_name]
     if pd.api.types.is_bool_dtype(series) or not pd.api.types.is_numeric_dtype(series):
-        raise ValueError(
+        raise DomainValueError(
             f"field {field_name!r} of {points_path} is {series.dtype}, not a number, "
             f"and {operation} interpolates numbers. Convert it with calculate_field first."
         )
     values = series.to_numpy(dtype="float64", na_value=np.nan)
     if len(values) == 0:
-        raise ValueError(f"{points_path} has no points to interpolate")
+        raise DomainValueError(f"{points_path} has no points to interpolate")
     missing = int((~np.isfinite(values)).sum())
     if missing:
-        raise ValueError(
+        raise DomainValueError(
             f"{missing} of {len(values)} points in {points_path} have no finite value "
             f"in {field_name!r}. {operation} refuses rather than leave them out or "
             "put something in their place. Drop them with select_features first, or "
@@ -205,7 +206,7 @@ def _distinct_samples(
     conflicting = np.flatnonzero(lowest != highest)
     if conflicting.size:
         x, y = (float(c) for c in distinct[conflicting[0]])
-        raise ValueError(
+        raise DomainValueError(
             f"{conflicting.size} location(s) in {points_path} hold more than one value "
             f"of {field_name!r} (the first at {x:g}, {y:g}: {lowest[conflicting[0]]:g} "
             f"and {highest[conflicting[0]]:g}). {operation} refuses rather than "
@@ -213,7 +214,7 @@ def _distinct_samples(
             "not read. Aggregate them first, and say how."
         )
     if len(distinct) < 3 or shapely.MultiPoint(distinct).convex_hull.area == 0.0:
-        raise ValueError(
+        raise DomainValueError(
             f"{points_path} has {len(distinct)} distinct location(s)"
             + (", all on one line" if len(distinct) >= 3 else "")
             + ": a triangulation needs at least three that are not collinear."
@@ -231,7 +232,7 @@ def _triangles(
     except shapely.errors.GEOSException as exc:
         # Measured with coordinates of magnitude 1e-300: GEOS gives up locating a
         # point, and its exception is not a sentence a caller can act on.
-        raise ValueError(
+        raise DomainValueError(
             f"the points could not be triangulated ({exc}). Their coordinates are "
             "probably of a magnitude no projected coordinate system produces."
         ) from exc
@@ -469,20 +470,20 @@ def tin_interpolation(
     _refuse_sidecars(output_path)
     # `True > 0` holds, and a cell size of True made a grid of one-unit cells.
     if isinstance(cell_size, bool) or not (cell_size > 0 and math.isfinite(cell_size)):
-        raise ValueError(f"cell_size must be positive and finite, got {cell_size}")
+        raise DomainValueError(f"cell_size must be positive and finite, got {cell_size}")
     if not field_name or not str(field_name).strip():
-        raise ValueError("field_name is required: name the attribute to interpolate.")
+        raise DomainValueError("field_name is required: name the attribute to interpolate.")
     if max_triangle_edge_length is not None and (
         isinstance(max_triangle_edge_length, bool)
         or not (max_triangle_edge_length > 0 and math.isfinite(max_triangle_edge_length))
     ):
-        raise ValueError(
+        raise DomainValueError(
             "max_triangle_edge_length must be positive and finite, got "
             f"{max_triangle_edge_length}"
         )
     layer = readers.read_vector(points_path)
     if layer.crs is None:
-        raise ValueError(
+        raise DomainValueError(
             readers.no_crs_message(
                 layer,
                 f"{points_path} declares no CRS, so neither the cell size nor the "
@@ -491,7 +492,7 @@ def tin_interpolation(
         )
     crs = layer.crs
     if crs.is_geographic:
-        raise ValueError(
+        raise DomainValueError(
             "tin_interpolation on a geographic CRS would choose its triangles by "
             "distances in degrees, which are not distances: a degree of longitude "
             "is 111 km at the equator and 83 km in Rome, so different samples end "
@@ -503,7 +504,7 @@ def tin_interpolation(
         # used to pass this gate, be written, and fail afterwards on a CRS GDAL
         # could not write back; the second produced a raster of a plane through
         # the Earth.
-        raise ValueError(
+        raise DomainValueError(
             f"tin_interpolation needs a projected CRS, and {points_path} is in "
             f"{verify.crs_label(crs)}, which is neither projected nor geographic. "
             "A raster is a grid on a map plane: reproject the points to one first."

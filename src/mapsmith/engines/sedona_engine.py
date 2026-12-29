@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any
 
 from .. import readers, verify, workspace
+from ..errors import DomainValueError
 from ..provenance import InputRecord, ProvenanceRecord
 
 _WORKER_TIMEOUT_SECONDS = 600
@@ -43,7 +44,7 @@ def spatial_join(
     """
     predicates = {"intersects": "ST_Intersects", "within": "ST_Within", "contains": "ST_Contains"}
     if predicate not in predicates:
-        raise ValueError(f"predicate must be one of {sorted(predicates)}, got {predicate!r}")
+        raise DomainValueError(f"predicate must be one of {sorted(predicates)}, got {predicate!r}")
 
     left_crs = verify.probe_crs(left_path)
     record = ProvenanceRecord(
@@ -122,7 +123,7 @@ def spatial_join(
                     "version": outcome.get("sedonadb_version", "unknown"),
                 }
         if outcome["status"] == "refused":
-            raise ValueError(outcome["message"])
+            raise DomainValueError(outcome["message"])
     # The verification reads the output back, and that read can refuse a file
     # the server cannot afford to hold — the manifest has to exist even then.
     manifest, extras = verify.audited(

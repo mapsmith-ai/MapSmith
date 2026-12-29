@@ -34,6 +34,8 @@ import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from .errors import DomainValueError
+
 SHAPEFILE_FAMILY = (".shp", ".shx", ".dbf", ".prj", ".cpg", ".sbn", ".sbx", ".qix", ".shp.xml")
 
 #: Above this, a text or JSON file is not read whole to look for its SRS: the
@@ -217,7 +219,7 @@ _EPSG_XML = re.compile(r"epsg\.xml#(\d+)$", re.IGNORECASE)
 def _refuse_doctype(raw_head: bytes, where: str) -> None:
     upper = raw_head.upper()
     if b"<!DOCTYPE" in upper or b"<!ENTITY" in upper:
-        raise ValueError(f"{where} carries a DOCTYPE, which MapSmith does not read.")
+        raise DomainValueError(f"{where} carries a DOCTYPE, which MapSmith does not read.")
 
 
 def _srs_name(value: str) -> str:
@@ -240,7 +242,7 @@ def read_xml(source, where: str) -> Declared:
     text: list[str] = []
 
     def refuse_doctype(*_args):
-        raise ValueError(f"{where} carries a DOCTYPE, which MapSmith does not read.")
+        raise DomainValueError(f"{where} carries a DOCTYPE, which MapSmith does not read.")
 
     def start(tag, attrs):
         for name, value in attrs.items():
@@ -260,7 +262,7 @@ def read_xml(source, where: str) -> Declared:
         if in_srs_element[0]:
             text.append(data)
             if sum(map(len, text)) > MAX_SRS_TEXT_BYTES:
-                raise ValueError(f"{where}: an SRSName element is larger than MapSmith reads.")
+                raise DomainValueError(f"{where}: an SRSName element is larger than MapSmith reads.")
 
     parser = expat.ParserCreate(namespace_separator="}")
     parser.StartDoctypeDeclHandler = refuse_doctype
@@ -275,7 +277,7 @@ def read_xml(source, where: str) -> Declared:
         else:
             parser.ParseFile(source)
     except expat.ExpatError as exc:
-        raise ValueError(f"{where} could not be read as XML ({exc}).") from None
+        raise DomainValueError(f"{where} could not be read as XML ({exc}).") from None
     return out
 
 
@@ -291,7 +293,7 @@ class _Buffer:
     def _u(self, fmt: str, at: int) -> int:
         size = struct.calcsize(fmt)
         if at < 0 or at + size > len(self.data):
-            raise ValueError("FlatGeobuf header points outside itself")
+            raise DomainValueError("FlatGeobuf header points outside itself")
         return struct.unpack_from(fmt, self.data, at)[0]
 
     def root(self) -> int:
@@ -317,7 +319,7 @@ class _Buffer:
         start = at + self._u("<I", at)
         length = self._u("<I", start)
         if start + 4 + length > len(self.data):
-            raise ValueError("FlatGeobuf string runs past the header")
+            raise DomainValueError("FlatGeobuf string runs past the header")
         return self.data[start + 4 : start + 4 + length].decode("utf-8", errors="strict")
 
     def int32(self, table: int, index: int) -> int | None:
@@ -330,13 +332,13 @@ def read_flatgeobuf(handle) -> Declared:
     out = Declared("flatgeobuf")
     magic = handle.read(8)
     if len(magic) < 8:
-        raise ValueError("FlatGeobuf file too short")
+        raise DomainValueError("FlatGeobuf file too short")
     size_raw = handle.read(4)
     if len(size_raw) < 4:
-        raise ValueError("FlatGeobuf file too short")
+        raise DomainValueError("FlatGeobuf file too short")
     size = struct.unpack("<I", size_raw)[0]
     if size > 64 * 1024 * 1024:
-        raise ValueError(f"FlatGeobuf header of {size} bytes")
+        raise DomainValueError(f"FlatGeobuf header of {size} bytes")
     buf = _Buffer(handle.read(size))
     header = buf.root()
     crs = buf.table(header, 10)
@@ -382,19 +384,19 @@ def read_tiff(handle) -> Declared:
     count_raw = handle.read(struct.calcsize(entries_fmt))
     count = struct.unpack(order + entries_fmt, count_raw)[0]
     if count > 4096:
-        raise ValueError(f"TIFF directory with {count} entries")
+        raise DomainValueError(f"TIFF directory with {count} entries")
     entries = handle.read(count * entry_size)
     for i in range(count):
         entry = entries[i * entry_size : (i + 1) * entry_size]
         if len(entry) < entry_size:
-            raise ValueError("TIFF directory truncated")
+            raise DomainValueError("TIFF directory truncated")
         tag, typ = struct.unpack_from(order + "HH", entry, 0)
         if tag not in (_GEO_ASCII, _GDAL_METADATA):
             continue
         n = struct.unpack_from(order + field_fmt, entry, 4)[0]
         length = n * _TIFF_TYPES.get(typ, 1)
         if length > 16 * 1024 * 1024:
-            raise ValueError(f"TIFF tag {tag} of {length} bytes")
+            raise DomainValueError(f"TIFF tag {tag} of {length} bytes")
         if length <= inline:
             value = entry[4 + inline : 4 + inline + length]
         else:
@@ -465,7 +467,7 @@ def _sidecars(path: Path) -> Declared:
 
 def _check_size(path: Path, kind: str) -> None:
     if path.stat().st_size > MAX_PARSE_BYTES:
-        raise ValueError(f"{path}: a {kind} file of {path.stat().st_size} bytes is larger than MapSmith reads to check its coordinate system.")
+        raise DomainValueError(f"{path}: a {kind} file of {path.stat().st_size} bytes is larger than MapSmith reads to check its coordinate system.")
 
 
 def read_zip(path: Path) -> Declared:
@@ -473,14 +475,14 @@ def read_zip(path: Path) -> Declared:
     try:
         archive = zipfile.ZipFile(path)
     except zipfile.BadZipFile as exc:
-        raise ValueError(f"{path}: not a zip MapSmith can read ({exc}).") from None
+        raise DomainValueError(f"{path}: not a zip MapSmith can read ({exc}).") from None
     with archive:
         members = [m for m in archive.infolist() if not m.is_dir()]
         if len(members) > MAX_ZIP_MEMBERS or sum(m.file_size for m in members) > MAX_ZIP_BYTES:
-            raise ValueError(f"{path}: a zip of {len(members)} members is larger than MapSmith walks to check it.")
+            raise DomainValueError(f"{path}: a zip of {len(members)} members is larger than MapSmith walks to check it.")
         for member in members:
             if member.file_size > MAX_PARSE_BYTES:
-                raise ValueError(
+                raise DomainValueError(
                     f"{path}!{member.filename}: a zip member of {member.file_size} bytes is larger than "
                     "MapSmith reads to check its coordinate system."
                 )
@@ -510,7 +512,7 @@ def read_zip(path: Path) -> Declared:
             else:
                 # A GeoPackage, a Parquet file or a zip inside a zip, or an
                 # unknown member: reading it would mean extracting it first.
-                raise ValueError(
+                raise DomainValueError(
                     f"{where}: a {kind} member inside a zip is not one MapSmith checks; unzip it and pass the file itself."
                 )
     return out
@@ -547,7 +549,7 @@ def _read(path: Path) -> Declared:
     if kind == "directory":
         entries = [p for p in path.iterdir() if p.is_file()]
         if len(entries) > MAX_ZIP_MEMBERS:
-            raise ValueError(f"{path}: a folder of {len(entries)} files is larger than MapSmith walks to check it.")
+            raise DomainValueError(f"{path}: a folder of {len(entries)} files is larger than MapSmith walks to check it.")
         for entry in entries:
             sub = _read(entry)
             if sub.kind == "unknown":
