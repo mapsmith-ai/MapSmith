@@ -10,7 +10,7 @@ import uuid
 from .artifacts import reserve_outputs
 from .models import EnqueueRequest, JobError
 from .schema import current_version
-from .store import find_by_key, get_job, insert_job
+from .store import cancel_job, find_by_key, get_job, insert_job
 
 
 def canonical_request(request: EnqueueRequest) -> bytes:
@@ -106,3 +106,14 @@ def get(namespace: str, job_id) -> object:
         if found is None:
             raise JobError("JOB_NOT_FOUND", "the requested job does not exist")
         return found
+
+
+def request_cancel(namespace: str, job_id) -> object:
+    """Request cancellation without erasing the current execution phase."""
+    try:
+        parsed = uuid.UUID(str(job_id))
+    except ValueError:
+        raise JobError("JOB_NOT_FOUND", "the requested job does not exist") from None
+    with _connect() as conn:
+        current_version(conn)
+        return cancel_job(conn, namespace, parsed)

@@ -65,3 +65,26 @@ class JobError(DomainRuntimeError):
     def __init__(self, code: str, message: str):
         super().__init__(message)
         self.code = code
+
+
+@dataclass(frozen=True)
+class Claim:
+    job_id: object
+    namespace: str
+    worker_id: object
+    lease_token: int
+    lease_seconds: int
+    attempt: int
+    operation: str
+    request: dict
+    workspace: str
+    request_version: int
+    phase: str = "executing"
+
+
+@dataclass(frozen=True)
+class TerminalOutcome:
+    status: JobState
+    result: dict | None = None
+    error: str | None = None
+    diagnostics: str | None = None
