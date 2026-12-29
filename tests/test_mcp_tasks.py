@@ -200,6 +200,22 @@ def test_task_methods_reject_unknown_ids(method, job_id, postgres_url, tmp_path,
     assert missing.value.code == -32602
 
 
+@pytest.mark.parametrize("method", ["get", "update", "cancel"])
+def test_task_methods_cannot_cross_workspace_namespaces(method, postgres_url, tmp_path, monkeypatch):
+    accepted = _accepted_job(postgres_url, tmp_path, monkeypatch)
+    other = tmp_path / "other"
+    other.mkdir()
+    monkeypatch.setenv("MAPSMITH_WORKSPACE", str(other))
+    extension = MapSmithTasksExtension()
+
+    with pytest.raises(MCPError) as refused:
+        anyio.run(getattr(extension, method), _capable(), _params(method, str(accepted.job_id)))
+    assert refused.value.code == -32602
+
+    monkeypatch.setenv("MAPSMITH_WORKSPACE", str(tmp_path))
+    assert anyio.run(extension.get, _capable(), TaskIdParams(taskId=str(accepted.job_id))).status == "working"
+
+
 def test_get_update_and_cancel_use_the_durable_job(postgres_url, tmp_path, monkeypatch):
     accepted = _accepted_job(postgres_url, tmp_path, monkeypatch)
     extension = MapSmithTasksExtension()

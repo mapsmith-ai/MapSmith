@@ -169,12 +169,13 @@ def _worker_once(postgres_url, workspace):
 
 
 @contextmanager
-def _http_server(postgres_url, workspace):
+def _http_server(postgres_url, workspace, env_updates=None):
     port = socket.socket()
     with port:
         port.bind(("127.0.0.1", 0))
         number = port.getsockname()[1]
     env = _environment(postgres_url, workspace)
+    env.update(env_updates or {})
     env.update({"MAPSMITH_TRANSPORT": "http", "MAPSMITH_HOST": "127.0.0.1", "MAPSMITH_PORT": str(number)})
     process = subprocess.Popen(
         [sys.executable, "-m", "mapsmith.server"],

@@ -13,6 +13,10 @@ from mcp.client.stdio import StdioServerParameters
 from mcp.shared.exceptions import MCPError
 from mcp.types import CLIENT_CAPABILITIES_META_KEY, PROTOCOL_VERSION_META_KEY, CallToolResult
 
+from mapsmith.jobs.models import JobState, TerminalOutcome
+from mapsmith.jobs.service import get as get_job
+from mapsmith.jobs.service import require_durable_config
+from mapsmith.jobs.store import claim, finish
 from mapsmith.mcp_tasks import (
     CANCEL_TASK,
     GET_TASK,
@@ -45,12 +49,19 @@ def _client(target, *, capable=True):
     return Client(target, mode="2026-07-28", read_timeout_seconds=60, extensions=extensions)
 
 
-def _exercise_transport(transport, postgres_url, workspace, exercise, *, capable=True):
+def _exercise_transport(transport, postgres_url, workspace, exercise, *, capable=True, database=True, durable=True):
+    env_updates = {}
+    if not database:
+        env_updates["DATABASE_URL"] = ""
+    if not durable:
+        env_updates["MAPSMITH_DURABLE_JOBS"] = "0"
     if transport == "stdio":
+        env = _environment(postgres_url, workspace)
+        env.update(env_updates)
         parameters = StdioServerParameters(
             command=sys.executable,
             args=["-m", "mapsmith.server"],
-            env=_environment(postgres_url, workspace),
+            env=env,
             cwd=ROOT,
         )
 
@@ -60,7 +71,7 @@ def _exercise_transport(transport, postgres_url, workspace, exercise, *, capable
 
         _run(stdio_exercise())
     else:
-        with _http_server(postgres_url, workspace) as port:
+        with _http_server(postgres_url, workspace, env_updates=env_updates) as port:
             async def http_exercise():
                 async with _client(f"http://127.0.0.1:{port}/mcp", capable=capable) as client:
                     await exercise(client)
@@ -105,6 +116,14 @@ def test_real_task_create_poll_result_and_replay(transport, postgres_url, tmp_pa
         assert after.result["isError"] is False
         assert after.result["structuredContent"]["ran"] is True
         assert json.loads(after.result["content"][0]["text"])["ran"] is True
+
+        from mcp.server.mcpserver.tools import Tool
+
+        from mapsmith import server
+
+        view = get_job(require_durable_config(tmp_path), created.task_id)
+        expected = Tool.from_function(server.run_operation).fn_metadata.convert_result(view.result)
+        assert after.result == expected.model_dump(by_alias=True, mode="json", exclude_none=True)
 
         replay = await _create(
             client,
@@ -274,3 +293,82 @@ def test_capability_does_not_leak_into_the_next_request(postgres_url, tmp_path, 
             await process.aclose()
 
     _run(exercise())
+
+
+@pytest.mark.parametrize("transport", ["stdio", "http"])
+def test_real_failed_task_omits_private_request_and_diagnostics(transport, postgres_url, tmp_path, monkeypatch):
+    _durable(postgres_url, tmp_path, monkeypatch)
+
+    async def exercise(client):
+        created = await _create(
+            client,
+            "run_operation",
+            {
+                "operation": "buffer_layer",
+                "arguments": _arguments(tmp_path),
+                "execution_mode": "async",
+                "idempotency_key": "private-sentinel-check",
+            },
+        )
+        claimed = claim(uuid.uuid4(), 60)
+        assert claimed is not None
+        import psycopg
+
+        with psycopg.connect(postgres_url) as conn:
+            conn.execute(
+                "UPDATE mapsmith_jobs SET request=jsonb_set(request, '{private_marker}', to_jsonb(%s::text), true) WHERE id=%s",
+                ("private-request-sentinel", claimed.job_id),
+            )
+        finish(
+            claimed,
+            TerminalOutcome(
+                JobState.FAILED,
+                result={"ran": False, "operation": "buffer_layer"},
+                error="safe public failure",
+                diagnostics="private-diagnostics-sentinel",
+            ),
+        )
+
+        view = await client.request(GET_TASK, TaskIdParams(taskId=created.task_id))
+        serialized = json.dumps(view.model_dump(by_alias=True, mode="json"))
+        assert view.status == "completed"
+        assert view.result["isError"] is True
+        assert "safe public failure" in serialized
+        assert "private-request-sentinel" not in serialized
+        assert "private-diagnostics-sentinel" not in serialized
+        assert postgres_url not in serialized
+
+    _exercise_transport(transport, postgres_url, tmp_path, exercise)
+
+
+@pytest.mark.parametrize("transport", ["stdio", "http"])
+@pytest.mark.parametrize(("database", "durable"), [(False, True), (True, False)])
+def test_invalid_durable_configuration_never_creates_a_task(
+    transport, database, durable, postgres_url, tmp_path, monkeypatch
+):
+    monkeypatch.setenv("MAPSMITH_WORKSPACE", str(tmp_path))
+
+    async def exercise(client):
+        result = await _create(
+            client,
+            "run_operation",
+            {
+                "operation": "buffer_layer",
+                "arguments": _arguments(tmp_path),
+                "execution_mode": "async",
+                "idempotency_key": "invalid-configuration",
+            },
+        )
+        assert isinstance(result, CallToolResult)
+        assert result.is_error is True
+        assert "taskId" not in result.model_dump_json()
+        assert "job_id" not in result.model_dump_json()
+
+    _exercise_transport(
+        transport,
+        postgres_url,
+        tmp_path,
+        exercise,
+        database=database,
+        durable=durable,
+    )
