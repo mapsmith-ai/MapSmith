@@ -503,11 +503,21 @@ links; existing different bytes are never replaced. A sealed attempt recovers it
 publication without rerunning the engine. In durable mode synchronous writers use
 the same output reservations, so they cannot bypass an asynchronous job.
 
+On MCP 2026-07-28, a client that declares `io.modelcontextprotocol/tasks` in the
+per-request client capabilities receives a stable task handle for an accepted async
+`run_operation` or `execute_plan` call. It polls with `tasks/get`, retrieves the ordinary
+`CallToolResult` when completed and requests cooperative cancellation with `tasks/cancel`.
+The task ID is the durable job UUID, `ttlMs` is `null` and the suggested poll interval is
+one second. `tasks/update` is acknowledged but MapSmith never emits `input_required`.
+Task notifications, subscriptions and a task list are not implemented. A job that finishes
+with an operational error is a completed task carrying `CallToolResult.isError=true`, not a
+JSON-RPC task failure. Clients that do not declare the extension keep the normal job response
+and `manage_job` flow; legacy protocol clients are unchanged.
+
 This is not exactly-once engine execution, multi-tenancy or an object-store
 adapter. `run_sql`, output-less operations and `export_map_package` are not
 eligible. Cancellation of a native call is bounded by its cooperative checkpoint
-or the worker's grace-and-terminate path. Stable MCP Tasks are a separate roadmap
-increment, not advertised by this interface. The RWO Kubernetes example must not
+or the worker's grace-and-terminate path. The RWO Kubernetes example must not
 be extended to multi-node durable execution; see the [Kubernetes boundary](deploy/k8s/README.md).
 
 ### Finding the right operation
