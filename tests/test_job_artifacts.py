@@ -3,15 +3,17 @@
 import json
 import os
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from pathlib import Path
 
-import psycopg
 import pytest
+
+psycopg = pytest.importorskip("psycopg")
 from pyproj import CRS
 
 from conftest import _spec_problems
-from mapsmith.jobs.artifacts import AttemptSeal, publish, seal_attempt
+from mapsmith.jobs.artifacts import AttemptSeal, _reservations, publish, seal_attempt
 from mapsmith.jobs.context import JobCancelled, JobContext
 from mapsmith.jobs.models import EnqueueRequest
 from mapsmith.jobs.schema import migrate
@@ -54,7 +56,8 @@ def _attempt_root(claimed):
 
 def _write_attempt(claimed):
     final = Path(claimed.request["output_path"])
-    staged = _attempt_root(claimed) / final.name
+    output_row = next(row for row in _reservations(claimed) if row[3] == "output")
+    staged = Path(output_row[2].replace("{attempt}", str(claimed.attempt)))
     staged.parent.mkdir(parents=True)
     if final.suffix == ".shp":
         for extension, body in (
@@ -111,7 +114,7 @@ def test_seal_has_complete_digests_and_only_logical_public_paths(postgres_url, t
     assert isinstance(seal, AttemptSeal)
     assert seal.result == _result(final, Path(str(final) + ".provenance.json"))
     assert seal.artifacts[0].digest == dataset_sha256(staged)
-    assert (staged.parent / "seal.json").is_file()
+    assert (_attempt_root(claimed) / "seal.json").is_file()
     assert ".mapsmith" not in json.dumps(seal.result)
     public_manifest = json.loads(manifest.read_text(encoding="utf-8"))
     assert public_manifest["output"]["path"] == final.as_posix()
@@ -201,6 +204,42 @@ def test_seal_cannot_publish_to_an_unreserved_path(postgres_url, tmp_path, monke
         publish(claimed, forged)
     assert refused.value.code == "INVALID_ATTEMPT_SEAL"
     assert not unreserved.exists()
+    assert not final.exists()
+
+
+def test_forged_member_destination_is_rejected(postgres_url, tmp_path, monkeypatch):
+    claimed = _accepted(postgres_url, tmp_path, monkeypatch)
+    seal, final, _, _ = _seal(claimed)
+    outside = tmp_path / "member-outside.bin"
+    forged_artifact = replace(
+        seal.artifacts[0],
+        members=(replace(seal.artifacts[0].members[0], final_path=str(outside)),),
+    )
+    forged = replace(seal, artifacts=(forged_artifact, *seal.artifacts[1:]))
+    seal_path = _attempt_root(claimed) / "seal.json"
+    document = json.loads(seal_path.read_text(encoding="utf-8"))
+    document["artifacts"][0]["members"][0]["final_path"] = str(outside)
+    seal_path.write_text(json.dumps(document), encoding="utf-8")
+
+    with pytest.raises(JobError) as refused:
+        publish(claimed, forged)
+    assert refused.value.code == "INVALID_ATTEMPT_SEAL"
+    assert not outside.exists()
+    assert not final.exists()
+
+
+def test_success_cannot_drop_a_required_manifest_from_the_seal(postgres_url, tmp_path, monkeypatch):
+    claimed = _accepted(postgres_url, tmp_path, monkeypatch)
+    seal, final, _, _ = _seal(claimed)
+    forged = replace(seal, artifacts=(seal.artifacts[0],))
+    seal_path = _attempt_root(claimed) / "seal.json"
+    document = json.loads(seal_path.read_text(encoding="utf-8"))
+    document["artifacts"] = [document["artifacts"][0]]
+    seal_path.write_text(json.dumps(document), encoding="utf-8")
+
+    with pytest.raises(JobError) as refused:
+        publish(claimed, forged)
+    assert refused.value.code == "INVALID_ATTEMPT_SEAL"
     assert not final.exists()
 
 
@@ -312,6 +351,40 @@ def test_link_failure_has_no_copy_fallback(postgres_url, tmp_path, monkeypatch):
     with pytest.raises(OSError, match="hard links are unsupported"):
         publish(claimed, seal)
     assert not final.exists()
+
+
+def test_concurrent_publishers_preserve_the_same_sealed_bytes(postgres_url, tmp_path, monkeypatch):
+    claimed = _accepted(postgres_url, tmp_path, monkeypatch)
+    seal, final, _, _ = _seal(claimed)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        reports = list(pool.map(lambda _: publish(claimed, seal), range(2)))
+
+    assert final.read_bytes() == b"dataset"
+    assert Path(str(final) + ".provenance.json").is_file()
+    assert all(report.result["output"] == str(final) for report in reports)
+
+
+def test_losing_the_lease_mid_publication_prevents_manifest_and_commit(postgres_url, tmp_path, monkeypatch):
+    claimed = _accepted(postgres_url, tmp_path, monkeypatch)
+    seal, final, _, _ = _seal(claimed)
+    real_link = os.link
+
+    def lose_after_first(source, destination):
+        real_link(source, destination)
+        with psycopg.connect(os.environ["DATABASE_URL"], autocommit=True) as conn:
+            conn.execute("UPDATE mapsmith_jobs SET lease_token=lease_token+1 WHERE id=%s", (claimed.job_id,))
+
+    monkeypatch.setattr(os, "link", lose_after_first)
+    with pytest.raises(JobError) as refused:
+        publish(claimed, seal)
+    assert refused.value.code == "JOB_LEASE_LOST"
+    assert final.is_file()
+    assert not Path(str(final) + ".provenance.json").exists()
+    with psycopg.connect(os.environ["DATABASE_URL"]) as conn:
+        assert conn.execute(
+            "SELECT status FROM mapsmith_jobs WHERE id=%s", (claimed.job_id,)
+        ).fetchone()[0] == "running"
 
 
 def test_job_context_checkpoint_honours_cancellation(postgres_url, tmp_path, monkeypatch):

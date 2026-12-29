@@ -69,8 +69,9 @@ def get_job(conn, namespace: str, job_id):
 
 
 def _connect():
-    import psycopg
+    from .db import load_psycopg
 
+    psycopg = load_psycopg()
     url = os.environ.get("DATABASE_URL")
     if not url:
         raise JobError("ASYNC_REQUIRES_DATABASE", "durable execution requires DATABASE_URL")
@@ -95,6 +96,7 @@ def claim(worker_id, lease_seconds, *, namespace: str | None = None) -> Claim | 
                 FROM mapsmith_jobs
                 WHERE status IN ('queued', 'retry_wait')
                   AND run_at <= now() AND cancel_requested_at IS NULL
+                  AND request_version = '1' AND request IS NOT NULL AND workspace <> ''
                   AND (%s::text IS NULL OR namespace=%s)
                 ORDER BY created_at
                 FOR UPDATE SKIP LOCKED
@@ -181,12 +183,21 @@ def schedule_retry(claim: Claim, error: str, delay_seconds: float) -> JobView:
                     SET status='retry_wait', run_at=now()+make_interval(secs => %s),
                         error=%s, lease_owner=NULL, lease_expires_at=NULL, updated_at=now()
                     WHERE id=%s AND lease_owner=%s AND lease_token=%s
+                      AND status IN ('running', 'cancel_requested')
                     """,
                     (delay_seconds, error, claim.job_id, claim.worker_id, claim.lease_token),
                 )
             current = get_job(conn, claim.namespace, claim.job_id)
             assert current is not None
             return current
+
+
+def _release_unused_outputs(conn, job_id) -> None:
+    conn.execute(
+        "UPDATE mapsmith_job_outputs SET state='released', updated_at=now() "
+        "WHERE job_id=%s AND state <> 'published'",
+        (job_id,),
+    )
 
 
 def finish(claim: Claim, outcome: TerminalOutcome) -> JobView:
@@ -214,7 +225,7 @@ def finish(claim: Claim, outcome: TerminalOutcome) -> JobView:
                 current = get_job(conn, claim.namespace, claim.job_id)
                 assert current is not None
                 return current
-            conn.execute(
+            updated = conn.execute(
                 """
                 UPDATE mapsmith_jobs
                 SET status=%s, result=%s, error=%s, diagnostics=%s, finished_at=now(),
@@ -233,6 +244,8 @@ def finish(claim: Claim, outcome: TerminalOutcome) -> JobView:
                     outcome.status.value,
                 ),
             )
+            if updated.rowcount == 1:
+                _release_unused_outputs(conn, claim.job_id)
             current = get_job(conn, claim.namespace, claim.job_id)
             assert current is not None
             return current
@@ -271,6 +284,7 @@ def recover_expired() -> int:
                         """,
                         (job_id,),
                     )
+                    _release_unused_outputs(conn, job_id)
                 elif (phase == "publishing" and sealed_at is not None) or seal_is_valid(
                     workspace, job_id, attempt
                 ):
@@ -304,6 +318,7 @@ def recover_expired() -> int:
                         """,
                         (job_id,),
                     )
+                    _release_unused_outputs(conn, job_id)
                 recovered += 1
         return recovered
 
@@ -327,6 +342,7 @@ def cancel_job(conn, namespace: str, job_id) -> JobView:
                 """,
                 (job_id,),
             )
+            _release_unused_outputs(conn, job_id)
         elif state not in {JobState.SUCCEEDED, JobState.FAILED, JobState.CANCELLED}:
             conn.execute(
                 """

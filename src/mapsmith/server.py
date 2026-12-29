@@ -19,7 +19,15 @@ from mcp.server.mcpserver.exceptions import ToolError
 from mcp.server.transport_security import TransportSecuritySettings
 from mcp.types import ToolAnnotations
 
-from . import __version__, catalog, crs_policy, jobs, stacks, ui, workspace
+from . import (  # noqa: F401 — test patch boundary
+    __version__,
+    catalog,
+    crs_policy,
+    jobs,
+    stacks,
+    ui,
+    workspace,
+)
 from .engines import dispatch, duckdb_engine, vector
 from .errors import DomainImportError, DomainRuntimeError, DomainTypeError, DomainValueError
 from .jobs import service as job_service
@@ -203,12 +211,9 @@ def _enqueue_async(
     idempotency_key: str | None,
 ) -> dict[str, Any]:
     from .jobs.models import EnqueueRequest
-    from .jobs.service import enqueue, require_durable_config
+    from .jobs.service import enqueue, replay, require_durable_config
     from .plans.validator import validate
 
-    report = validate(plan)
-    if not report.valid:
-        return _invalid_async_result(operation, report)
     root = workspace.root()
     namespace = require_durable_config(root)
     request = (
@@ -219,17 +224,22 @@ def _enqueue_async(
         if operation == "execute_plan"
         else arguments
     )
-    accepted = enqueue(
-        EnqueueRequest(
-            namespace=namespace,
-            operation=operation,
-            request=request,
-            idempotency_key=idempotency_key or "",
-            workspace=str(root),
-            output_paths=_plan_output_paths(plan),
-            created_with_version=__version__,
-        )
+    durable_request = EnqueueRequest(
+        namespace=namespace,
+        operation=operation,
+        request=request,
+        idempotency_key=idempotency_key or "",
+        workspace=str(root),
+        output_paths=_plan_output_paths(plan),
+        created_with_version=__version__,
     )
+    existing = replay(durable_request)
+    if existing is not None:
+        return {"job_id": str(existing.job_id), "status": existing.status.value}
+    report = validate(plan)
+    if not report.valid:
+        return _invalid_async_result(operation, report)
+    accepted = enqueue(durable_request)
     return {"job_id": str(accepted.job_id), "status": accepted.status.value}
 
 
@@ -927,7 +937,9 @@ def execute_plan(
     them together. Execution stops at the first failing step; outputs already
     produced stay on disk with their manifests. Same plan format as
     validate_plan, which is re-run internally here: calling validate_plan
-    first is NOT required and only doubles the token cost.
+    first is NOT required and only doubles the token cost. Async execution
+    requires durable mode, PostgreSQL, a migrated shared workspace and a client
+    idempotency_key; use manage_job to poll or cancel the returned job.
 
     A `step_warnings` key in the response means the plan ran but some step
     produced a suspicious result (an empty output, non-overlapping inputs):
@@ -955,7 +967,12 @@ def execute_plan(
 
 @_tool(annotations=_WRITER)
 def manage_job(action: Literal["get", "cancel"], job_id: str) -> dict[str, Any]:
-    """Read or cancel one durable job without exposing its executable payload."""
+    """Read or cancel one durable job without exposing its executable payload.
+
+    Use the job_id returned by async run_operation or execute_plan. get returns
+    status, attempts, timestamps and the normal public terminal result; cancel is
+    idempotent and preserves completed artifacts.
+    """
     from .jobs.service import get, public_view, request_cancel, require_durable_config
 
     namespace = require_durable_config(workspace.root())
@@ -1189,7 +1206,9 @@ def run_operation(
     than the tool list on purpose: tool-selection accuracy degrades past a few
     dozen exposed tools, while capability count has no such ceiling. Discover
     with list_operations (use detail=true to get parameters and worked
-    examples), then call it here.
+    examples), then call it here. Eligible writers accept execution_mode="async"
+    plus an idempotency_key; durable mode requires the configured PostgreSQL and
+    shared workspace. Use manage_job for terminal results and cancellation.
 
     Arguments are validated against the catalog BEFORE anything runs —
     unknown operation, missing or misnamed argument, wrong type, path outside
@@ -1267,9 +1286,9 @@ def main() -> None:
     # an agent passes, or a file declares, would be a request to any host
     # (`crs_policy`, 2026-10-23). pyproj's default is off; `PROJ_NETWORK=ON`
     # or `proj.ini` can turn it on underneath, and this turns it back off.
-    crs_policy.pin_search_paths_under_workspace()
-    workspace.confine_working_directory()
-    crs_policy.network_off_under_workspace()
+    from .runtime import prepare_runtime
+
+    prepare_runtime()
     if _HTTP:
         mcp.run(
             transport="streamable-http",

@@ -9,13 +9,15 @@ import uuid
 from pathlib import Path
 
 import geopandas as gpd
-import psycopg
 import pytest
+
+psycopg = pytest.importorskip("psycopg")
 from shapely.geometry import Point
 
 from mapsmith.jobs.models import EnqueueRequest, JobState
 from mapsmith.jobs.schema import migrate
 from mapsmith.jobs.service import enqueue, get, request_cancel
+from mapsmith.provenance import dataset_sha256
 
 
 def _accepted(postgres_url, tmp_path, monkeypatch, name):
@@ -56,6 +58,7 @@ def _environment(tmp_path, postgres_url):
     )
     env = os.environ.copy()
     env["DATABASE_URL"] = postgres_url
+    env["MAPSMITH_WORKSPACE"] = str(tmp_path)
     env["PYTHONPATH"] = os.pathsep.join((str(bootstrap), str(root / "src")))
     env["MAPSMITH_WORKER_NAMESPACE"] = "test"
     env["MAPSMITH_WORKER_HEARTBEAT_SECONDS"] = "0.1"
@@ -152,6 +155,17 @@ def test_worker_executes_a_real_spawned_attempt(postgres_url, tmp_path, monkeypa
     assert _calls(tmp_path) == 1
 
 
+def test_attempt_disables_inherited_proj_network(postgres_url, tmp_path, monkeypatch):
+    accepted, _ = _accepted(postgres_url, tmp_path, monkeypatch, "success.parquet")
+    monkeypatch.setenv("PROJ_NETWORK", "ON")
+
+    _run_worker(tmp_path, postgres_url, "--once")
+
+    finished = get("test", accepted.job_id)
+    assert finished.status is JobState.SUCCEEDED
+    assert finished.result["engine_used"] == "proj_network=False"
+
+
 @pytest.mark.parametrize("name", ["crash.parquet", "crash-after-output.parquet"])
 def test_child_crash_retries_then_succeeds(postgres_url, tmp_path, monkeypatch, name):
     accepted, output = _accepted(postgres_url, tmp_path, monkeypatch, name)
@@ -237,7 +251,7 @@ def test_cancel_terminates_a_hung_native_attempt(postgres_url, tmp_path, monkeyp
     )
     try:
         _wait_for(
-            lambda: any((tmp_path / ".mapsmith").glob("jobs/*/attempts/*/hang.started"))
+            lambda: any((tmp_path / ".mapsmith").rglob("hang.started"))
         )
         request_cancel("test", accepted.job_id)
         process.wait(timeout=30)
@@ -270,9 +284,25 @@ def test_native_timeout_is_a_retryable_crash(postgres_url, tmp_path, monkeypatch
     assert not output.exists()
 
 
+def test_direct_child_exit_does_not_leave_a_writing_descendant(postgres_url, tmp_path, monkeypatch):
+    accepted, output = _accepted(postgres_url, tmp_path, monkeypatch, "orphan.parquet")
+    with psycopg.connect(postgres_url, autocommit=True) as conn:
+        conn.execute("UPDATE mapsmith_jobs SET max_attempts=1 WHERE id=%s", (accepted.job_id,))
+
+    _run_worker(tmp_path, postgres_url, "--once")
+    assert get("test", accepted.job_id).status is JobState.FAILED
+    time.sleep(0.8)
+    assert not output.with_suffix(".escaped").exists()
+
+
 @pytest.mark.parametrize(
     ("mode", "expected"),
-    [("domain-error", JobState.FAILED), ("cooperative-cancel", JobState.CANCELLED)],
+    [
+        ("domain-error", JobState.FAILED),
+        ("write-then-fail", JobState.FAILED),
+        ("error-with-path", JobState.FAILED),
+        ("cooperative-cancel", JobState.CANCELLED),
+    ],
 )
 def test_failed_or_cancelled_plan_publishes_only_sealed_partial_work(
     postgres_url, tmp_path, monkeypatch, mode, expected
@@ -329,7 +359,171 @@ def test_failed_or_cancelled_plan_publishes_only_sealed_partial_work(
     assert finished.result["executed"] is False
     assert finished.result["plan_manifest"] == str(first) + ".plan.json"
     assert Path(finished.result["plan_manifest"]).is_file()
+    assert ".mapsmith" not in json.dumps(finished.result)
     assert _calls(tmp_path) == 2
+
+
+def _accepted_partial_plan(postgres_url, tmp_path, monkeypatch, mode):
+    monkeypatch.setenv("DATABASE_URL", postgres_url)
+    migrate(postgres_url)
+    source = tmp_path / "input.parquet"
+    gpd.GeoDataFrame(geometry=[Point(0, 0)], crs="EPSG:4326").to_parquet(source)
+    first = tmp_path / "first.parquet"
+    second = tmp_path / f"{mode}.parquet"
+    plan = {
+        "goal": "partial durable plan",
+        "steps": [
+            {
+                "id": "first",
+                "operation": "buffer_layer",
+                "arguments": {
+                    "input_path": str(source),
+                    "distance_meters": 10,
+                    "output_path": str(first),
+                },
+            },
+            {
+                "id": "second",
+                "operation": "buffer_layer",
+                "arguments": {
+                    "input_path": str(first),
+                    "distance_meters": 10,
+                    "output_path": str(second),
+                },
+            },
+        ],
+    }
+    accepted = enqueue(
+        EnqueueRequest(
+            namespace="test",
+            operation="execute_plan",
+            request={"plan": plan},
+            idempotency_key=uuid.uuid4().hex,
+            workspace=str(tmp_path),
+            output_paths=[str(first), str(second)],
+            created_with_version="0.16.0",
+        )
+    )
+    return accepted, first, second
+
+
+def test_forced_cancellation_publishes_completed_steps(postgres_url, tmp_path, monkeypatch):
+    accepted, first, second = _accepted_partial_plan(
+        postgres_url, tmp_path, monkeypatch, "hang"
+    )
+    env = _environment(tmp_path, postgres_url)
+    env["MAPSMITH_WORKER_CANCEL_GRACE_SECONDS"] = "0.2"
+    process = subprocess.Popen(
+        [sys.executable, "-m", "mapsmith.jobs.worker", "--once"],
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        _wait_for(lambda: any((tmp_path / ".mapsmith").rglob("hang.started")))
+        request_cancel("test", accepted.job_id)
+        process.wait(timeout=30)
+    finally:
+        if process.poll() is None:
+            process.terminate()
+            process.wait(timeout=10)
+
+    finished = get("test", accepted.job_id)
+    assert finished.status is JobState.CANCELLED
+    assert first.is_file()
+    assert not second.exists()
+    assert Path(str(first) + ".plan.json").is_file()
+
+
+def test_retry_exhaustion_publishes_completed_steps(postgres_url, tmp_path, monkeypatch):
+    accepted, first, second = _accepted_partial_plan(
+        postgres_url, tmp_path, monkeypatch, "always-crash"
+    )
+    with psycopg.connect(postgres_url, autocommit=True) as conn:
+        conn.execute("UPDATE mapsmith_jobs SET max_attempts=1 WHERE id=%s", (accepted.job_id,))
+
+    _run_worker(tmp_path, postgres_url, "--once")
+
+    finished = get("test", accepted.job_id)
+    assert finished.status is JobState.FAILED
+    assert first.is_file()
+    assert not second.exists()
+    assert Path(str(first) + ".plan.json").is_file()
+
+
+def test_same_basename_plan_outputs_keep_distinct_bytes_and_manifests(
+    postgres_url, tmp_path, monkeypatch
+):
+    monkeypatch.setenv("DATABASE_URL", postgres_url)
+    migrate(postgres_url)
+    source = tmp_path / "input.parquet"
+    gpd.GeoDataFrame(geometry=[Point(0, 0)], crs="EPSG:4326").to_parquet(source)
+    first = tmp_path / "a" / "same.parquet"
+    second = tmp_path / "b" / "same.parquet"
+    plan = {
+        "goal": "same basenames in different directories",
+        "steps": [
+            {
+                "id": "first",
+                "operation": "buffer_layer",
+                "arguments": {
+                    "input_path": str(source),
+                    "distance_meters": 10,
+                    "output_path": str(first),
+                },
+            },
+            {
+                "id": "second",
+                "operation": "buffer_layer",
+                "arguments": {
+                    "input_path": "$first",
+                    "distance_meters": 20,
+                    "output_path": str(second),
+                },
+            },
+        ],
+    }
+    accepted = enqueue(
+        EnqueueRequest(
+            namespace="test",
+            operation="execute_plan",
+            request={"plan": plan},
+            idempotency_key=uuid.uuid4().hex,
+            workspace=str(tmp_path),
+            output_paths=[str(first), str(second)],
+            created_with_version="0.16.0",
+        )
+    )
+    env = os.environ.copy()
+    env.update(
+        {
+            "PYTHONPATH": str(Path(__file__).resolve().parents[1] / "src"),
+            "DATABASE_URL": postgres_url,
+            "MAPSMITH_WORKSPACE": str(tmp_path),
+            "MAPSMITH_WORKER_NAMESPACE": "test",
+            "MAPSMITH_WORKER_RETRY_DELAY_SECONDS": "0",
+        }
+    )
+    completed = subprocess.run(
+        [sys.executable, "-m", "mapsmith.jobs.worker", "--once"],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=90,
+        check=False,
+    )
+    assert completed.returncode == 0, completed.stderr
+
+    finished = get("test", accepted.job_id)
+    assert finished.status is JobState.SUCCEEDED, json.dumps(finished.result) + str(finished.error)
+    assert first.is_file() and second.is_file()
+    assert dataset_sha256(first) != dataset_sha256(second)
+    for path, step_id in ((first, "first"), (second, "second")):
+        manifest = json.loads(Path(str(path) + ".provenance.json").read_text(encoding="utf-8"))
+        assert manifest["output"]["sha256"] == dataset_sha256(path)
+        step = next(step for step in finished.result["steps"] if step["id"] == step_id)
+        assert step["output"] == str(path)
 
 
 def test_two_workers_execute_only_one_attempt(postgres_url, tmp_path, monkeypatch):

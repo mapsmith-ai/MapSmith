@@ -33,7 +33,7 @@ def test_migration_creates_schema_and_is_idempotent(postgres_url):
 
     version = migrate(postgres_url)
     assert isinstance(version, SchemaVersion)
-    assert version.version == 2
+    assert version.version == 3
     assert migrate(postgres_url) == version
 
     with psycopg.connect(postgres_url) as conn:
@@ -61,7 +61,7 @@ def test_original_v1_migration_is_upgraded_without_checksum_rewriting(postgres_u
     from mapsmith.jobs.schema import current_version, migrate
 
     with psycopg.connect(postgres_url) as conn:
-        conn.execute("CREATE TABLE mapsmith_jobs (id UUID PRIMARY KEY)")
+        conn.execute("CREATE TABLE mapsmith_jobs (id UUID PRIMARY KEY, status TEXT NOT NULL DEFAULT 'queued')")
         conn.execute(
             "CREATE TABLE mapsmith_schema_migrations (version INTEGER PRIMARY KEY, checksum TEXT NOT NULL)"
         )
@@ -71,11 +71,11 @@ def test_original_v1_migration_is_upgraded_without_checksum_rewriting(postgres_u
         )
 
     migrated = migrate(postgres_url)
-    assert migrated.version == 2
+    assert migrated.version == 3
     with psycopg.connect(postgres_url) as conn:
         assert conn.execute(
             "SELECT count(*) FROM information_schema.columns "
-            "WHERE table_name='mapsmith_jobs' AND column_name='workspace'"
+            "WHERE table_schema=current_schema() AND table_name='mapsmith_jobs' AND column_name='workspace'"
         ).fetchone()[0] == 1
         assert current_version(conn) == migrated
 

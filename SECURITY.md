@@ -230,8 +230,12 @@ below:
      becomes `<redacted>` — quoted, so the recorded statement still parses —
      while the name and the rest of the statement stay readable. It covers
      `parameters`, `crs_decisions`, `notes` and input paths, and the same
-     redaction is applied to job-ledger rows including the `error` column, since
-     an engine error quotes the statement that failed. `parameters_redacted:
+     redaction is applied to legacy job-ledger rows including the `error` column,
+     since an engine error quotes the statement that failed. Durable executable
+     requests are different: the worker needs their exact values, so the request
+     column is private operator state, not a redacted public audit record.
+     Protect the configured PostgreSQL database and its backups accordingly;
+     `manage_job` never returns that payload. `parameters_redacted:
      true` says it happened, because a manifest that quietly differs from what
      ran would be worse than the leak.
 
@@ -243,8 +247,9 @@ below:
   parser will keep losing that race; refusing the statement removes the class.
   Each of those four is now a regression test.
 
-  A credential that survives into a manifest or a ledger row is a
-  vulnerability. Two limits are known and are not: detection is name-based, so
+  A credential that survives into a manifest or a public job view is a
+  vulnerability. Durable request payloads are private operator state as described
+  above, not public records. Two limits are known and are not: detection is name-based, so
   a secret passed as a bare positional value with no recognisable name is not
   detected, and neither is a URI that percent-encodes the colon of its own
   userinfo (`user%3Apass@host`).
@@ -254,10 +259,13 @@ below:
   Under a workspace the sandbox already refused that write; the connection now
   sets `allow_persistent_secrets = false` in both modes, before locking the
   configuration.
-- **No network egress in sandbox mode** — with `MAPSMITH_WORKSPACE` set —
-  beyond MapSmith's own one-time install of the `spatial` extension, which it
-  does through DuckDB's Python API and no statement can ask for. Any way to
-  make SQL, GDAL or a tool argument reach the network from a
+- **No agent-selected network egress in sandbox mode** — with
+  `MAPSMITH_WORKSPACE` set — beyond MapSmith's own one-time install of the
+  `spatial` extension, which it does through DuckDB's Python API and no statement
+  can ask for. Explicit durable mode adds one operator-selected connection: the
+  `DATABASE_URL` PostgreSQL endpoint used for requests, state and results. It is
+  not telemetry, and agents cannot choose it through a tool call. Any way to make
+  SQL, GDAL or a tool argument reach another network destination from a
   workspace-confined server is a vulnerability.
 
   PROJ is a third way out, closed in 0.10.0: with its networking on
@@ -593,8 +601,11 @@ pre-release audit of 0.7.0; it was there in every earlier release.
 
 ## What MapSmith records, when you ask it to
 
-MapSmith writes nothing about your usage by default and sends nothing anywhere,
-ever — there is no telemetry in this product and no endpoint to disable.
+MapSmith writes nothing about your usage by default and has no telemetry or
+endpoint to disable. Explicit durable mode is different: it persists job requests,
+paths, plan text, status and results in the operator-configured PostgreSQL
+database and exchanges them with that endpoint. Protect it as private operational
+state; `manage_job` returns only the public job view.
 
 One opt-in feature writes a local file: `MAPSMITH_DISCOVERY_LOG=<path>` records
 each catalog search and the operation run after it, so that a deployment can

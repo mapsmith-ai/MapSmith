@@ -1,9 +1,11 @@
 """Fenced claims, cancellation races and recovery against real Postgres."""
 
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 
-import psycopg
 import pytest
+
+psycopg = pytest.importorskip("psycopg")
 
 from mapsmith.jobs.models import EnqueueRequest, JobState, TerminalOutcome
 from mapsmith.jobs.schema import migrate
@@ -146,6 +148,28 @@ def test_namespaces_do_not_claim_each_others_work(postgres_url, tmp_path, monkey
     assert claimed is not None
     assert claimed.namespace == "other"
     assert claim(uuid.uuid4(), 60, namespace="test") is not None
+
+
+def test_cancel_and_success_have_one_terminal_winner(postgres_url, tmp_path, monkeypatch):
+    accepted = _accepted(postgres_url, tmp_path, monkeypatch)
+    claimed = claim(uuid.uuid4(), 60, namespace="test")
+    assert claimed is not None
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        cancelling = pool.submit(request_cancel, "test", accepted.job_id)
+        succeeding = pool.submit(
+            finish, claimed, TerminalOutcome(JobState.SUCCEEDED, result={"ran": True})
+        )
+        cancelling.result()
+        succeeding.result()
+
+    current = request_cancel("test", accepted.job_id)
+    if current.status is JobState.CANCEL_REQUESTED:
+        current = finish(claimed, TerminalOutcome(JobState.CANCELLED, error="job cancelled"))
+    assert current.status in {JobState.SUCCEEDED, JobState.CANCELLED}
+    if current.status is JobState.CANCELLED:
+        assert current.result is None
+    else:
+        assert current.result == {"ran": True}
 
 
 def test_unknown_cancel_has_stable_error(postgres_url, monkeypatch):

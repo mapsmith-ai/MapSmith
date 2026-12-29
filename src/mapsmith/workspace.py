@@ -263,6 +263,13 @@ def guard(path: str, arg: str) -> str:
             "Use a path inside the workspace (relative paths resolve against "
             "the server's working directory, so prefer absolute ones)."
         )
+    if ws is not None:
+        control = ws / ".mapsmith"
+        candidate = Path(path).resolve()
+        if candidate == control or control in candidate.parents:
+            raise DomainValueError(
+                f"'{arg}': the durable control subtree is private and is not a tool input: {path}"
+            )
     # An input file's declared coordinate system is a path argument in
     # disguise, and GDAL reads it -- and a grid it names -- the moment the
     # file is probed. One gate, here, before `probe_crs`, the layer listing,

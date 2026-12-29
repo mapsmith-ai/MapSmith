@@ -7,7 +7,7 @@ import json
 import os
 import uuid
 
-from .artifacts import reserve_outputs
+from .artifacts import preflight_output_filesystem, reserve_outputs
 from .models import EnqueueRequest, JobError
 from .schema import current_version
 from .store import cancel_job, find_by_key, get_job, insert_job
@@ -27,8 +27,9 @@ def request_sha256(request: EnqueueRequest) -> str:
 
 
 def _connect():
-    import psycopg
+    from .db import load_psycopg
 
+    psycopg = load_psycopg()
     url = os.environ.get("DATABASE_URL")
     if not url:
         raise JobError("ASYNC_REQUIRES_DATABASE", "asynchronous execution requires DATABASE_URL")
@@ -69,12 +70,37 @@ def _check_eligible(request: EnqueueRequest) -> None:
         )
 
 
+def _replay(conn, request: EnqueueRequest, request_hash: str):
+    existing = find_by_key(conn, request.namespace, request.idempotency_key)
+    if existing is None:
+        return None
+    stored = conn.execute(
+        "SELECT request_sha256 FROM mapsmith_jobs WHERE id=%s", (existing.job_id,)
+    ).fetchone()[0]
+    if stored == request_hash:
+        return existing
+    raise JobError(
+        "IDEMPOTENCY_KEY_REUSED", "the idempotency key is already used by a different request"
+    )
+
+
+def replay(request: EnqueueRequest):
+    request_hash = request_sha256(request)
+    with _connect() as conn:
+        current_version(conn)
+        return _replay(conn, request, request_hash)
+
+
 def enqueue(request: EnqueueRequest) -> object:
-    _check_eligible(request)
     request_hash = request_sha256(request)
     job_id = uuid.uuid4()
     with _connect() as conn:
         current_version(conn)
+        existing = _replay(conn, request, request_hash)
+        if existing is not None:
+            return existing
+        _check_eligible(request)
+        preflight_output_filesystem(request)
         try:
             with conn.transaction():
                 insert_job(conn, request, job_id, request_hash)

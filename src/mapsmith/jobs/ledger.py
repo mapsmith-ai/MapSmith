@@ -49,8 +49,9 @@ def _ensure_schema(conn) -> None:
 
 
 def _durable_connection():
-    import psycopg
+    from .db import load_psycopg
 
+    psycopg = load_psycopg()
     url = os.environ.get("DATABASE_URL")
     if not url:
         from .models import JobError
@@ -98,9 +99,15 @@ def _durable_job(operation: str, params: dict[str, Any], output_paths: list[str]
             )
             conn.commit()
             raise
+        succeeded = result.get("ran", result.get("executed", True)) is not False
         conn.execute(
-            "UPDATE mapsmith_jobs SET status='succeeded', artifact=%s, finished_at=now() WHERE id=%s",
-            (result.get("output"), job_id),
+            "UPDATE mapsmith_jobs SET status=%s, artifact=%s, error=%s, finished_at=now() WHERE id=%s",
+            (
+                "succeeded" if succeeded else "failed",
+                result.get("output"),
+                None if succeeded else result.get("reason", "operation failed"),
+                job_id,
+            ),
         )
         conn.commit()
     except Exception as exc:
@@ -115,7 +122,16 @@ def _durable_job(operation: str, params: dict[str, Any], output_paths: list[str]
             ) from None
         raise
     finally:
-        conn.close()
+        try:
+            conn.rollback()
+            conn.execute(
+                "UPDATE mapsmith_job_outputs SET state='released', updated_at=now() "
+                "WHERE job_id=%s AND state <> 'published'",
+                (job_id,),
+            )
+            conn.commit()
+        finally:
+            conn.close()
 
 
 @contextmanager

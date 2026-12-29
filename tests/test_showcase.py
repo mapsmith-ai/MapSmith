@@ -31,6 +31,7 @@ def _showcase_pages() -> list[Path]:
     """Every markdown page the showcase is made of, wherever it lives."""
     pages = [README, *sorted(ROOT.glob("*.md")), *sorted((ROOT / "docs").glob("*.md"))]
     pages += [ROOT / "examples" / "README.md", ROOT / "benchmarks" / "gabench-ab" / "README.md"]
+    pages += sorted((ROOT / "deploy").rglob("*.md"))
     seen: dict[Path, None] = {}
     for page in pages:
         if page.exists():

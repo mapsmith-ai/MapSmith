@@ -107,6 +107,8 @@ def execute(plan: Plan, repair: RepairRequest | None = None, *, context=None) ->
             steps.append(record)
             break
         except Exception as exc:
+            if context is not None:
+                context.record_exception()
             record["status"] = "failed"
             record["error"] = f"{type(exc).__name__}: {exc}"
             record["elapsed_ms"] = round((time.perf_counter() - clock) * 1000, 1)

@@ -1,7 +1,7 @@
 # Full local stack: migrated MCP API + durable worker + Postgres.
 # The server also runs standalone (stdio) with zero infrastructure: `uvx mapsmith`.
-# MinIO is unused scaffolding, not the durable artifact store. Durable artifacts use
-# the same /data filesystem in API and worker, with create-only hard links.
+# Durable artifacts use the same /data filesystem in API and worker,
+# with create-only hard links.
 #
 # The HTTP transport has NO AUTHENTICATION yet. This stack binds the port to
 # loopback and confines the server to /data on purpose; if you publish the port
@@ -65,20 +65,5 @@ services:
       timeout: 3s
       retries: 10
 
-  minio:
-    image: minio/minio:latest
-    command: server /data --console-address ":9001"
-    environment:
-      MINIO_ROOT_USER: mapsmith
-      MINIO_ROOT_PASSWORD: mapsmith-dev-only
-    # loopback, like the server above: these are default dev credentials and
-    # publishing them on every interface is how a laptop becomes someone's bucket
-    ports:
-      - "127.0.0.1:9000:9000"
-      - "127.0.0.1:9001:9001"
-    volumes:
-      - miniodata:/data
-
 volumes:
   pgdata:
-  miniodata:

@@ -5,6 +5,7 @@ import os
 import time
 import uuid
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from pathlib import Path
 
 from .models import Claim, JobError
@@ -20,6 +21,9 @@ class JobContext:
     claim: Claim
     ipc_dir: str | None = None
     _mapping: dict[str, str] | None = field(default=None, init=False)
+    _started_at: str = field(
+        default_factory=lambda: datetime.now(UTC).isoformat(), init=False
+    )
 
     def _raise_for_state(self, state: str) -> None:
         if state == "lost":
@@ -71,13 +75,26 @@ class JobContext:
                 canonical = canonical_dataset_path(value, self.claim.workspace)
             except (JobError, ValueError, OSError):
                 return value
-            return self._path_mapping().get(canonical, value)
+            mapped = self._path_mapping().get(canonical, value)
+            if mapped != value:
+                Path(mapped).parent.mkdir(parents=True, exist_ok=True)
+            return mapped
         return value
+
+    def record_exception(self) -> None:
+        import traceback
+
+        from ..provenance import redact_secrets
+        from .artifacts import safe_attempt_root
+
+        root = safe_attempt_root(self.claim.workspace, self.claim.job_id, self.claim.attempt)
+        text = redact_secrets(traceback.format_exc(limit=32))[-65536:]
+        (root / "diagnostics.txt").write_text(text, encoding="utf-8")
 
     def journal_step(self, record: dict) -> None:
         from ..provenance import dataset_sha256
 
-        entry = dict(record)
+        entry = {**record, "_started_at": self._started_at}
         output = entry.get("output")
         if isinstance(output, str) and Path(output).exists():
             entry["output_sha256"] = dataset_sha256(output)
@@ -90,12 +107,6 @@ class JobContext:
 
 
 def _attempt_journal(claim: Claim) -> Path:
-    return (
-        Path(claim.workspace)
-        / ".mapsmith"
-        / "jobs"
-        / str(claim.job_id)
-        / "attempts"
-        / str(claim.attempt)
-        / "journal"
-    )
+    from .artifacts import safe_attempt_root
+
+    return safe_attempt_root(claim.workspace, claim.job_id, claim.attempt) / "journal"

@@ -43,10 +43,11 @@ def _watch(path: Path, pid: int):
 def run(input_path: str, distance_meters: float, output_path: str):
     output = Path(output_path)
     mode = output.stem
-    counter = output.parents[5] / "calls.json"
+    counter = Path(os.environ["MAPSMITH_WORKSPACE"]) / "calls.json"
     count = json.loads(counter.read_text())["count"] if counter.exists() else 0
     count += 1
     counter.write_text(json.dumps({"count": count}), encoding="utf-8")
+    output.parent.mkdir(parents=True, exist_ok=True)
 
     if mode == "crash" and count == 1:
         os._exit(91)
@@ -56,11 +57,24 @@ def run(input_path: str, distance_meters: float, output_path: str):
             time.sleep(60)
     if mode == "domain-error":
         raise DomainValueError("controlled domain failure")
+    if mode == "error-with-path":
+        raise DomainValueError(f"cannot write {output}")
     if mode == "cooperative-cancel":
         raise JobCancelled()
 
-    output.parent.mkdir(parents=True, exist_ok=True)
+    if mode == "always-crash":
+        os._exit(93)
+    if mode == "orphan":
+        code = (
+            "import sys,time;from pathlib import Path;"
+            "time.sleep(0.5);Path(sys.argv[1]).write_text('escaped')"
+        )
+        subprocess.Popen([sys.executable, "-c", code, str(output.with_suffix(".escaped"))])
+        os._exit(94)
+
     shutil.copyfile(input_path, output)
+    if mode == "write-then-fail":
+        raise DomainValueError("controlled failure after output")
     if mode == "crash-after-output" and count == 1:
         os._exit(92)
     if mode == "seal-crash":
@@ -73,4 +87,12 @@ def run(input_path: str, distance_meters: float, output_path: str):
         engine={"name": "controlled-fixture", "version": "1"},
         verification=[Check("x-mapsmith:fixture", True, "controlled output").as_dict()],
     ).finish().write_for(output)
-    return {"ran": True, "output": str(output), "provenance": str(manifest), "calls": count}
+    from pyproj.network import is_network_enabled
+
+    return {
+        "ran": True,
+        "output": str(output),
+        "provenance": str(manifest),
+        "calls": count,
+        "engine_used": f"proj_network={is_network_enabled()}",
+    }

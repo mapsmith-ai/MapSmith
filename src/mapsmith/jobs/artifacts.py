@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
+import uuid
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from ..provenance import (
+    SHAPEFILE_MEMBERS,
     _container_member_paths,
     _shapefile_member_paths,
     dataset_sha256,
@@ -43,6 +46,7 @@ class AttemptSeal:
     attempt: int
     artifacts: tuple[SealedArtifact, ...]
     result: dict[str, Any]
+    required_paths: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -81,9 +85,62 @@ def canonical_dataset_path(path: str, workspace: str) -> str:
     return normalized
 
 
+def safe_control_root(workspace: str) -> Path:
+    root = Path(workspace).resolve()
+    candidate = root / ".mapsmith"
+    _reject_linked_components(root, candidate)
+    return candidate
+
+
+def _reject_linked_components(root: Path, candidate: Path) -> None:
+    current = root
+    for part in candidate.relative_to(root).parts:
+        current = current / part
+        if _is_link(current):
+            raise JobError("CONTROL_ROOT_UNSAFE", "the durable control path contains a link")
+    expected = os.path.normcase(os.path.normpath(os.path.abspath(candidate)))
+    resolved = os.path.normcase(os.path.normpath(str(candidate.resolve())))
+    if resolved != expected:
+        raise JobError("CONTROL_ROOT_UNSAFE", "the durable control path escapes the workspace")
+
+
+def safe_attempt_root(workspace: str, job_id, attempt: int, *, create: bool = False) -> Path:
+    root = safe_control_root(workspace)
+    candidate = root / "jobs" / str(job_id) / "attempts" / str(attempt)
+    _reject_linked_components(Path(workspace).resolve(), candidate)
+    if create:
+        candidate.mkdir(parents=True, exist_ok=True)
+        _reject_linked_components(Path(workspace).resolve(), candidate)
+    return candidate
+
+
+def preflight_output_filesystem(request: EnqueueRequest) -> None:
+    control = safe_control_root(request.workspace)
+    probe_root = control / "preflight"
+    probe_root.mkdir(parents=True, exist_ok=True)
+    for output in request.output_paths:
+        final = Path(canonical_dataset_path(output, request.workspace))
+        final.parent.mkdir(parents=True, exist_ok=True)
+        source = probe_root / f"{uuid.uuid4().hex}.source"
+        destination = final.parent / f".{uuid.uuid4().hex}.mapsmith-link-probe"
+        try:
+            source.write_bytes(b"mapsmith")
+            os.link(source, destination)
+        except OSError as exc:
+            raise JobError(
+                "DURABLE_FILESYSTEM_UNSUPPORTED",
+                "the workspace does not support same-filesystem create-only hard links",
+            ) from exc
+        finally:
+            source.unlink(missing_ok=True)
+            destination.unlink(missing_ok=True)
+
+
 def reserve_outputs(conn, request: EnqueueRequest, job_id) -> None:
     """Insert output and known sidecar reservations in the caller's transaction."""
+    safe_control_root(request.workspace)
     seen = set()
+    staged_seen = set()
     for output in request.output_paths:
         candidate = Path(output)
         logical = str((Path(request.workspace) / candidate).resolve()) if not candidate.is_absolute() else str(candidate.resolve())
@@ -97,6 +154,11 @@ def reserve_outputs(conn, request: EnqueueRequest, job_id) -> None:
             (logical + ".failed.provenance.json", final + ".failed.provenance.json"),
             (logical + ".plan.json", final + ".plan.json"),
         ]
+        output_group = hashlib.sha256(final.encode("utf-8")).hexdigest()[:16]
+        if final.lower().endswith(".shp") and Path(final).parent.exists():
+            expected = {Path(final).name.lower()[:-4] + extension for extension in SHAPEFILE_MEMBERS}
+            if any(candidate.name.lower() in expected for candidate in Path(final).parent.iterdir()):
+                raise JobError("OUTPUT_EXISTS", "a shapefile member already exists")
         for position, (logical_path, final_path) in enumerate(sidecars):
             if Path(final_path).exists():
                 raise JobError("OUTPUT_EXISTS", f"output or sidecar already exists: {final_path}")
@@ -107,8 +169,13 @@ def reserve_outputs(conn, request: EnqueueRequest, job_id) -> None:
                 / str(job_id)
                 / "attempts"
                 / "{attempt}"
+                / output_group
                 / Path(final_path).name
             )
+            staged_identity = os.path.normcase(os.path.normpath(str(staged)))
+            if staged_identity in staged_seen:
+                raise JobError("STAGING_COLLISION", "two artifacts share one staging path")
+            staged_seen.add(staged_identity)
             conn.execute(
                 """
                 INSERT INTO mapsmith_job_outputs (
@@ -125,21 +192,36 @@ def reserve_outputs(conn, request: EnqueueRequest, job_id) -> None:
                     "[]" if position else json.dumps([item[0] for item in sidecars[1:]]),
                 ),
             )
+        if final.lower().endswith(".shp"):
+            for extension in SHAPEFILE_MEMBERS[1:]:
+                member_final = str(Path(final).with_suffix(extension))
+                member_logical = str(Path(logical).with_suffix(extension))
+                member_staged = (
+                    Path(request.workspace)
+                    / ".mapsmith"
+                    / "jobs"
+                    / str(job_id)
+                    / "attempts"
+                    / "{attempt}"
+                        / output_group
+                    / Path(member_final).name
+                )
+                conn.execute(
+                    """
+                    INSERT INTO mapsmith_job_outputs (
+                        namespace, job_id, logical_path, final_path, staged_path, kind, state, manifest_paths
+                    ) VALUES (%s, %s, %s, %s, %s, 'member', 'reserved', '[]')
+                    """,
+                    (request.namespace, job_id, member_logical, member_final, str(member_staged)),
+                )
 
 
 def _attempt_root(claim: Claim) -> Path:
-    return (
-        Path(claim.workspace)
-        / ".mapsmith"
-        / "jobs"
-        / str(claim.job_id)
-        / "attempts"
-        / str(claim.attempt)
-    )
+    return safe_attempt_root(claim.workspace, claim.job_id, claim.attempt)
 
 
 def _seal_path(workspace: str, job_id, attempt: int) -> Path:
-    return Path(workspace) / ".mapsmith" / "jobs" / str(job_id) / "attempts" / str(attempt) / "seal.json"
+    return safe_attempt_root(workspace, job_id, attempt) / "seal.json"
 
 
 def seal_is_valid(workspace: str, job_id, attempt: int) -> bool:
@@ -166,7 +248,7 @@ def _reservations(claim: Claim):
                 """
                 SELECT logical_path, final_path, staged_path, kind
                 FROM mapsmith_job_outputs
-                WHERE job_id=%s
+                WHERE job_id=%s AND kind IN ('output', 'sidecar')
                 ORDER BY CASE kind WHEN 'output' THEN 0 ELSE 1 END, logical_path
                 """,
                 (claim.job_id,),
@@ -232,15 +314,29 @@ def _artifact_from_reservation(claim: Claim, row) -> SealedArtifact | None:
     return SealedArtifact(logical, str(staged), final, kind, dataset_sha256(staged), tuple(members))
 
 
-def _publicize(value: Any, mapping: dict[str, str], key: str | None = None) -> Any:
+def _publicize(
+    value: Any,
+    mapping: dict[str, str],
+    key: str | None = None,
+    raw_mapping: dict[str, str] | None = None,
+) -> Any:
     if isinstance(value, dict):
-        return {name: _publicize(item, mapping, name) for name, item in value.items()}
+        return {
+            name: _publicize(item, mapping, name, raw_mapping)
+            for name, item in value.items()
+        }
     if isinstance(value, list):
-        return [_publicize(item, mapping, key) for item in value]
+        return [_publicize(item, mapping, key, raw_mapping) for item in value]
     if isinstance(value, str) and key in _PATH_KEYS:
         normalized = os.path.normcase(os.path.normpath(value))
         if normalized in mapping:
             return mapping[normalized]
+    if isinstance(value, str) and key in {"error", "reason", "detail", "hint", "notes"}:
+        for staged, logical in sorted(
+            (raw_mapping or {}).items(), key=lambda item: len(item[0]), reverse=True
+        ):
+            value = value.replace(staged, logical)
+            value = value.replace(Path(staged).as_posix(), logical)
     return value
 
 
@@ -254,7 +350,12 @@ def _contains_private_path(value: Any, root: Path) -> bool:
     return False
 
 
-def _normalize_manifest(artifact: SealedArtifact, mapping: dict[str, str], root: Path) -> SealedArtifact:
+def _normalize_manifest(
+    artifact: SealedArtifact,
+    mapping: dict[str, str],
+    root: Path,
+    raw_mapping: dict[str, str],
+) -> SealedArtifact:
     if artifact.kind != "sidecar" or not artifact.logical_path.endswith(".json"):
         return artifact
     try:
@@ -262,7 +363,8 @@ def _normalize_manifest(artifact: SealedArtifact, mapping: dict[str, str], root:
     except (OSError, ValueError) as exc:
         raise JobError("INVALID_ATTEMPT_SEAL", "a public manifest is not valid JSON") from exc
     manifest_mapping = {staged: posix_path(logical) for staged, logical in mapping.items()}
-    public = redact_secrets(_publicize(document, manifest_mapping))
+    raw_manifest_mapping = {staged: posix_path(logical) for staged, logical in raw_mapping.items()}
+    public = redact_secrets(_publicize(document, manifest_mapping, raw_mapping=raw_manifest_mapping))
     if _contains_private_path(public, root):
         raise JobError("PRIVATE_PATH_IN_RESULT", "a public manifest still contains a staging path")
     Path(artifact.staged_path).write_text(
@@ -288,6 +390,7 @@ def _document(seal: AttemptSeal) -> dict[str, Any]:
         "job_id": seal.job_id,
         "attempt": seal.attempt,
         "result": seal.result,
+        "required_paths": list(seal.required_paths),
         "artifacts": [
             {
                 "logical_path": artifact.logical_path,
@@ -303,29 +406,49 @@ def _document(seal: AttemptSeal) -> dict[str, Any]:
 
 
 def seal_attempt(
-    claim: Claim, result: dict[str, Any], *, required_paths: list[str]
+    claim: Claim,
+    result: dict[str, Any],
+    *,
+    required_paths: list[str],
+    allowed_paths: list[str] | None = None,
 ) -> AttemptSeal:
     root = _attempt_root(claim)
     required = {canonical_dataset_path(path, claim.workspace) for path in required_paths}
+    allowed = (
+        None
+        if allowed_paths is None
+        else {canonical_dataset_path(path, claim.workspace) for path in allowed_paths}
+    )
+    rows = _reservations(claim)
     artifacts = [
         artifact
-        for row in _reservations(claim)
+        for row in rows
         if (artifact := _artifact_from_reservation(claim, row)) is not None
+        and (allowed is None or artifact.final_path in allowed)
     ]
     present = {artifact.final_path for artifact in artifacts}
     if not required <= present:
         raise JobError("ATTEMPT_INCOMPLETE", "one or more required artifacts were not sealed")
 
     mapping: dict[str, str] = {}
+    raw_mapping: dict[str, str] = {}
+    for logical, final, template, kind in rows:
+        staged = template.replace("{attempt}", str(claim.attempt))
+        mapping[os.path.normcase(os.path.normpath(staged))] = logical
+        raw_mapping[staged] = logical
     for artifact in artifacts:
         mapping[os.path.normcase(os.path.normpath(artifact.staged_path))] = artifact.logical_path
+        raw_mapping[artifact.staged_path] = artifact.logical_path
         for member in artifact.members:
             mapping[os.path.normcase(os.path.normpath(member.staged_path))] = member.logical_path
-    artifacts = [_normalize_manifest(artifact, mapping, root) for artifact in artifacts]
-    public_result = redact_secrets(_publicize(result, mapping))
+            raw_mapping[member.staged_path] = member.logical_path
+    artifacts = [_normalize_manifest(artifact, mapping, root, raw_mapping) for artifact in artifacts]
+    public_result = redact_secrets(_publicize(result, mapping, raw_mapping=raw_mapping))
     if _contains_private_path(public_result, root):
         raise JobError("PRIVATE_PATH_IN_RESULT", "the public result still contains a staging path")
-    seal = AttemptSeal(str(claim.job_id), claim.attempt, tuple(artifacts), public_result)
+    seal = AttemptSeal(
+        str(claim.job_id), claim.attempt, tuple(artifacts), public_result, tuple(sorted(required))
+    )
 
     root.mkdir(parents=True, exist_ok=True)
     temporary = root / ".seal.json.tmp"
@@ -352,8 +475,12 @@ def _load_seal(claim: Claim) -> AttemptSeal:
             )
             for artifact in raw["artifacts"]
         )
-        seal = AttemptSeal(str(claim.job_id), claim.attempt, artifacts, raw["result"])
+        required_paths = tuple(raw.get("required_paths", []))
+        seal = AttemptSeal(str(claim.job_id), claim.attempt, artifacts, raw["result"], required_paths)
         reserved = {row[1]: row for row in _reservations(claim)}
+        present = {artifact.final_path for artifact in seal.artifacts}
+        if not set(required_paths) <= present:
+            raise JobError("INVALID_ATTEMPT_SEAL", "the seal lacks a required artifact")
         for artifact in seal.artifacts:
             staged = Path(artifact.staged_path).resolve()
             staged.relative_to(_attempt_root(claim).resolve())
@@ -364,6 +491,17 @@ def _load_seal(claim: Claim) -> AttemptSeal:
             expected_staged = _contained_staging(_attempt_root(claim), reservation[2], claim.attempt)
             if staged != expected_staged:
                 raise JobError("INVALID_ATTEMPT_SEAL", "artifact staging path differs from its reservation")
+            expected_artifact = _artifact_from_reservation(claim, reservation)
+            actual_identity = {
+                (member.logical_path, member.staged_path, member.final_path)
+                for member in artifact.members
+            }
+            expected_identity = {
+                (member.logical_path, member.staged_path, member.final_path)
+                for member in expected_artifact.members
+            } if expected_artifact is not None else set()
+            if actual_identity != expected_identity:
+                raise JobError("INVALID_ATTEMPT_SEAL", "artifact members differ from the reservation")
             if not artifact.members or not artifact.digest:
                 raise JobError("INVALID_ATTEMPT_SEAL", "empty artifact")
         return seal

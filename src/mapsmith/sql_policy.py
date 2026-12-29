@@ -471,12 +471,12 @@ def _walk(
                         "option can name a file, and MapSmith does not check them. Read the dataset "
                         "without it."
                     )
-        if on_path is not None and name in _TABULAR_FILE_READERS:
+        if name in _TABULAR_FILE_READERS:
             for child in children:
                 alias, value = _argument(child)
                 if alias in ("", "sibling_files"):
                     for path in _literal_paths(name, value):
-                        _collect_path(path, con, on_path)
+                        _check_path(path, con, gdal=False, on_path=on_path)
     if node.get("type") == "BASE_TABLE":
         # Replacement scans are not limited to names with an extension. Only a
         # CTE visible in this scope can shadow one; a nested CTE cannot hide a

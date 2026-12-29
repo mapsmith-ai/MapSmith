@@ -508,7 +508,7 @@ adapter. `run_sql`, output-less operations and `export_map_package` are not
 eligible. Cancellation of a native call is bounded by its cooperative checkpoint
 or the worker's grace-and-terminate path. Stable MCP Tasks are a separate roadmap
 increment, not advertised by this interface. The RWO Kubernetes example must not
-be extended to multi-node durable execution; see `deploy/k8s/README.md`.
+be extended to multi-node durable execution; see the [Kubernetes boundary](deploy/k8s/README.md).
 
 ### Finding the right operation
 

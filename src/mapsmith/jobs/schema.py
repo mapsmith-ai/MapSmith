@@ -99,6 +99,10 @@ ALTER TABLE mapsmith_jobs
     ADD COLUMN IF NOT EXISTS workspace TEXT NOT NULL DEFAULT '';
 """
 
+_V3_SQL = """
+ALTER TABLE mapsmith_jobs ALTER COLUMN status SET DEFAULT 'running';
+"""
+
 
 def _checksum(sql: str) -> str:
     return hashlib.sha256(sql.encode("utf-8")).hexdigest()
@@ -107,6 +111,7 @@ def _checksum(sql: str) -> str:
 _VERSIONS = (
     SchemaVersion(1, _checksum(_V1_SQL)),
     SchemaVersion(2, _checksum(_V2_SQL)),
+    SchemaVersion(3, _checksum(_V3_SQL)),
 )
 _CURRENT = _VERSIONS[-1]
 
@@ -124,8 +129,13 @@ def _ensure_migration_table(conn) -> None:
 
 
 def _stored_versions(conn) -> list[tuple[int, str]]:
-    _ensure_migration_table(conn)
-    return list(conn.execute("SELECT version, checksum FROM mapsmith_schema_migrations ORDER BY version"))
+    from .db import load_psycopg
+
+    psycopg = load_psycopg()
+    try:
+        return list(conn.execute("SELECT version, checksum FROM mapsmith_schema_migrations ORDER BY version"))
+    except psycopg.errors.UndefinedTable:
+        return []
 
 
 def _check_known(rows: list[tuple[int, str]]) -> None:
@@ -151,8 +161,9 @@ def current_version(conn) -> SchemaVersion:
 
 def migrate(database_url: str) -> SchemaVersion:
     """Migrate a database to the current durable-job schema, atomically per version."""
-    import psycopg
+    from .db import load_psycopg
 
+    psycopg = load_psycopg()
     with psycopg.connect(database_url) as conn:
         with conn.transaction():
             conn.execute("SELECT pg_advisory_xact_lock(%s)", (_LOCK_KEY,))
@@ -167,6 +178,8 @@ def migrate(database_url: str) -> SchemaVersion:
                     conn.execute(_V1_SQL)
                 elif migration.version == 2:
                     conn.execute(_V2_SQL)
+                elif migration.version == 3:
+                    conn.execute(_V3_SQL)
                 conn.execute(
                     "INSERT INTO mapsmith_schema_migrations(version, checksum) VALUES (%s, %s)",
                     (migration.version, migration.checksum),
