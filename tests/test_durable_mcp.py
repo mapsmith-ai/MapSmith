@@ -169,12 +169,13 @@ def _worker_once(postgres_url, workspace):
 
 
 @contextmanager
-def _http_server(postgres_url, workspace):
+def _http_server(postgres_url, workspace, env_updates=None):
     port = socket.socket()
     with port:
         port.bind(("127.0.0.1", 0))
         number = port.getsockname()[1]
     env = _environment(postgres_url, workspace)
+    env.update(env_updates or {})
     env.update({"MAPSMITH_TRANSPORT": "http", "MAPSMITH_HOST": "127.0.0.1", "MAPSMITH_PORT": str(number)})
     process = subprocess.Popen(
         [sys.executable, "-m", "mapsmith.server"],
@@ -251,7 +252,7 @@ def test_real_clients_run_both_async_entry_points(postgres_url, tmp_path, monkey
         plan_id = _payload(planned)["job_id"]
         _worker_once(postgres_url, tmp_path)
         plan_view = _payload(await client.call_tool("manage_job", {"action": "get", "job_id": plan_id}))
-        assert plan_view["status"] == "succeeded"
+        assert plan_view["status"] == "succeeded", json.dumps(plan_view)
         assert plan_view["result"]["executed"] is True
 
         missing = await client.call_tool("manage_job", {"action": "get", "job_id": str(uuid.uuid4())})

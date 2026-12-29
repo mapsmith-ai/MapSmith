@@ -605,7 +605,13 @@ MapSmith writes nothing about your usage by default and has no telemetry or
 endpoint to disable. Explicit durable mode is different: it persists job requests,
 paths, plan text, status and results in the operator-configured PostgreSQL
 database and exchanges them with that endpoint. Protect it as private operational
-state; `manage_job` returns only the public job view.
+state; `manage_job` returns only the public job view. Stable `tasks/get` uses the
+same workspace-derived namespace and returns the same public terminal result;
+`tasks/cancel` uses that namespace and returns only an acknowledgement. Neither
+returns the executable request or private diagnostics. Task IDs are
+UUIDs, but an ID is not an authorization boundary: the unauthenticated HTTP transport
+still belongs on loopback or a trusted network. The extension is registered only when
+durable mode is enabled and is used only for callers that declare it on that request.
 
 One opt-in feature writes a local file: `MAPSMITH_DISCOVERY_LOG=<path>` records
 each catalog search and the operation run after it, so that a deployment can

@@ -31,6 +31,8 @@ from . import (  # noqa: F401 — test patch boundary
 from .engines import dispatch, duckdb_engine, vector
 from .errors import DomainImportError, DomainRuntimeError, DomainTypeError, DomainValueError
 from .jobs import service as job_service
+from .jobs.service import durable_enabled
+from .mcp_tasks import MapSmithTasksExtension
 from .plans import Plan
 from .plans.models import RepairRequest
 from .provenance import read_provenance
@@ -80,6 +82,7 @@ mcp = MCPServer(
         "Datasets are file paths; GeoParquet is the fast path, GeoPackage also works."
     ),
     version=__version__,
+    extensions=[MapSmithTasksExtension()] if durable_enabled() else [],
 )
 
 
