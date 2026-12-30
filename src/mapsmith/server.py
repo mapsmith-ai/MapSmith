@@ -32,7 +32,7 @@ from .engines import dispatch, duckdb_engine, vector
 from .errors import DomainImportError, DomainRuntimeError, DomainTypeError, DomainValueError
 from .jobs import service as job_service
 from .jobs.service import durable_enabled
-from .mcp_tasks import MapSmithTasksExtension
+from .mcp_tasks import MapSmithTasksExtension, _initialize_without_stable_tasks
 from .plans import Plan
 from .plans.models import RepairRequest
 from .provenance import read_provenance
@@ -83,6 +83,7 @@ mcp = MCPServer(
     ),
     version=__version__,
     extensions=[MapSmithTasksExtension()] if durable_enabled() else [],
+    middleware=[_initialize_without_stable_tasks],
 )
 
 

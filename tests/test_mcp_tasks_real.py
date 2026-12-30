@@ -372,3 +372,21 @@ def test_invalid_durable_configuration_never_creates_a_task(
         database=database,
         durable=durable,
     )
+
+
+def test_legacy_initialize_does_not_advertise_stable_tasks(tmp_path):
+    parameters = StdioServerParameters(
+        command=sys.executable,
+        args=["-m", "mapsmith.server"],
+        env=_environment("", tmp_path),
+        cwd=ROOT,
+    )
+
+    async def exercise():
+        async with Client(parameters, mode="legacy", read_timeout_seconds=30) as client:
+            initialized = client.session.initialize_result
+            assert initialized is not None
+            extensions = initialized.capabilities.extensions or {}
+            assert TASKS_EXTENSION not in extensions
+
+    _run(exercise())

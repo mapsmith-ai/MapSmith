@@ -6,6 +6,10 @@ All notable changes to MapSmith are documented here, in the format of
 
 ## [Unreleased]
 
+### Fixed
+
+- Legacy MCP initialization no longer advertises stable Tasks when durable mode is enabled. Modern discovery and per-request task behavior are unchanged, and the SDK-boundary comment now identifies MapSmith's own SEP-2663 implementation.
+
 ## [0.18.0] - 2026-12-29
 
 ### Added

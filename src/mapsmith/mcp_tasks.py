@@ -174,6 +174,25 @@ def _job(job_id: str):
         raise
 
 
+async def _initialize_without_stable_tasks(ctx, call_next):
+    result = await call_next(ctx)
+    if ctx.method != "initialize" or not isinstance(result, dict):
+        return result
+    capabilities = result.get("capabilities")
+    if not isinstance(capabilities, dict):
+        return result
+    extensions = capabilities.get("extensions")
+    if not isinstance(extensions, dict) or TASKS_EXTENSION not in extensions:
+        return result
+    remaining = {key: value for key, value in extensions.items() if key != TASKS_EXTENSION}
+    filtered = dict(capabilities)
+    if remaining:
+        filtered["extensions"] = remaining
+    else:
+        filtered.pop("extensions", None)
+    return {**result, "capabilities": filtered}
+
+
 class MapSmithTasksExtension(Extension):
     identifier = TASKS_EXTENSION
 

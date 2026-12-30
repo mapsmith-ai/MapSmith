@@ -26,8 +26,8 @@ classifiers = [
 dependencies = [
   # 2.4.1 is the verified MCPServer boundary: transport options moved to run(),
   # synchronous handlers moved to worker threads, and legacy/modern MCP clients
-  # use different connection negotiation. MCP Tasks are a separate increment;
-  # SDK 2.4.1 does not implement the stable SEP-2663 extension.
+  # use different connection negotiation. Stable SEP-2663 Tasks are implemented
+  # by MapSmith's own extension; SDK 2.4.1 does not provide them.
   "mcp>=2.4.1,<3",
   "geopandas>=1.1.2",  # security floor: CVE-2025-69662 (to_postgis)
   "shapely>=2.1",

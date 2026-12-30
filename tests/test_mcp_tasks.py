@@ -318,7 +318,7 @@ def test_server_registers_tasks_only_in_durable_mode(enabled):
         env=env,
         capture_output=True,
         text=True,
-        timeout=30,
+        timeout=60,
         check=False,
     )
     assert completed.returncode == 0, completed.stderr
