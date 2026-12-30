@@ -8,7 +8,9 @@ All notable changes to MapSmith are documented here, in the format of
 
 ### Fixed
 
-- Legacy MCP initialization no longer advertises stable Tasks when durable mode is enabled. Modern discovery and per-request task behavior are unchanged, and the SDK-boundary comment now identifies MapSmith's own SEP-2663 implementation.
+- **Legacy MCP initialization no longer advertises stable Tasks when durable mode is enabled.** Modern discovery and per-request task behavior are unchanged, and the SDK-boundary comment now identifies MapSmith's own SEP-2663 implementation.
+
+- **Durable checkpoints retry a transient Windows `PermissionError` when reading an atomically published worker response.** Retries remain bounded by the existing supervision deadline.
 
 ## [0.18.0] - 2026-12-29
 

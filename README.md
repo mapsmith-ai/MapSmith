@@ -233,7 +233,8 @@ This page describes **0.18.0**, which is what that command installs. Its
 [release notes](CHANGELOG.md#0180---2026-12-29) add stable MCP Tasks (SEP-2663)
 for durable execution, with per-request negotiation, polling, cancellation and ordinary tool results.
 On this development branch, [Unreleased](CHANGELOG.md#unreleased) stops advertising stable
-Tasks to legacy clients during initialization.
+Tasks to legacy clients during initialization and retries transient Windows permission errors
+when a durable checkpoint reads the worker's response.
 `export_map_package` — results delivered as a
 self-contained map artifact: an offline HTML map with the workflow and the verification outcome
 per layer, data for ArcGIS Pro and QGIS, provenance records with no local paths — and extend the
@@ -513,7 +514,8 @@ one second. `tasks/update` is acknowledged but MapSmith never emits `input_requi
 Task notifications, subscriptions and a task list are not implemented. A job that finishes
 with an operational error is a completed task carrying `CallToolResult.isError=true`, not a
 JSON-RPC task failure. Clients that do not declare the extension keep the normal job response
-and `manage_job` flow; legacy protocol clients are unchanged.
+and `manage_job` flow. Legacy protocol clients retain that flow, but their `initialize` response
+does not advertise stable Tasks.
 
 This is not exactly-once engine execution, multi-tenancy or an object-store
 adapter. `run_sql`, output-less operations and `export_map_package` are not

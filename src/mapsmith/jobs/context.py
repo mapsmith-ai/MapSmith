@@ -44,11 +44,16 @@ class JobContext:
         temporary.write_text("{}", encoding="utf-8")
         os.replace(temporary, request)
         deadline = time.monotonic() + max(60, self.claim.lease_seconds * 2)
-        while not response.exists():
+        while True:
+            if response.exists():
+                try:
+                    state = json.loads(response.read_text(encoding="utf-8"))["state"]
+                    break
+                except PermissionError:
+                    pass
             if time.monotonic() >= deadline:
                 raise JobError("JOB_SUPERVISION_LOST", "the parent worker stopped answering checkpoints")
             time.sleep(0.05)
-        state = json.loads(response.read_text(encoding="utf-8"))["state"]
         response.unlink(missing_ok=True)
         request.unlink(missing_ok=True)
         self._raise_for_state(state)

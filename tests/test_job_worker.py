@@ -6,6 +6,7 @@ import subprocess
 import sys
 import time
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import geopandas as gpd
@@ -14,9 +15,12 @@ import pytest
 psycopg = pytest.importorskip("psycopg")
 from shapely.geometry import Point
 
+from mapsmith.jobs.context import JobContext
 from mapsmith.jobs.models import EnqueueRequest, JobState
 from mapsmith.jobs.schema import migrate
 from mapsmith.jobs.service import enqueue, get, request_cancel
+from mapsmith.jobs.store import claim
+from mapsmith.jobs.worker import _service_ipc
 from mapsmith.provenance import dataset_sha256
 
 
@@ -153,6 +157,33 @@ def test_worker_executes_a_real_spawned_attempt(postgres_url, tmp_path, monkeypa
     assert finished.result["output"] == str(output)
     assert output.is_file()
     assert _calls(tmp_path) == 1
+
+
+def test_checkpoint_retries_a_transient_response_permission_error(postgres_url, tmp_path, monkeypatch):
+    accepted, _ = _accepted(postgres_url, tmp_path, monkeypatch, "ipc.parquet")
+    claimed = claim(uuid.uuid4(), 60, namespace="test")
+    assert claimed is not None and claimed.job_id == accepted.job_id
+    ipc = tmp_path / "ipc"
+    context = JobContext(claimed, ipc_dir=str(ipc))
+    real_read_text = Path.read_text
+    response_blocked = True
+
+    def block_first_response_read(path, *args, **kwargs):
+        nonlocal response_blocked
+        if path.suffix == ".response" and response_blocked:
+            response_blocked = False
+            raise PermissionError(13, "Permission denied", str(path))
+        return real_read_text(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", block_first_response_read)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        pending = pool.submit(context.checkpoint)
+        _wait_for(lambda: ipc.is_dir() and any(ipc.glob("*.request")), timeout=5)
+        assert _service_ipc(claimed, ipc) == "running"
+        assert pending.result(timeout=5) is None
+
+    assert response_blocked is False
+    assert not list(ipc.iterdir())
 
 
 def test_attempt_disables_inherited_proj_network(postgres_url, tmp_path, monkeypatch):
