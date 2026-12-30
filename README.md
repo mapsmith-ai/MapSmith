@@ -232,6 +232,8 @@ To check it runs before wiring a client, `uvx mapsmith` starts the server on std
 This page describes **0.18.0**, which is what that command installs. Its
 [release notes](CHANGELOG.md#0180---2026-12-29) add stable MCP Tasks (SEP-2663)
 for durable execution, with per-request negotiation, polling, cancellation and ordinary tool results.
+On this development branch, [Unreleased](CHANGELOG.md#unreleased) stops advertising stable
+Tasks to legacy clients during initialization.
 `export_map_package` — results delivered as a
 self-contained map artifact: an offline HTML map with the workflow and the verification outcome
 per layer, data for ArcGIS Pro and QGIS, provenance records with no local paths — and extend the
