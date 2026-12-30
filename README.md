@@ -229,12 +229,10 @@ or from a terminal: `code --add-mcp '{"name":"mapsmith","command":"uvx","args":[
 To check it runs before wiring a client, `uvx mapsmith` starts the server on stdio
 (Ctrl-C to quit) — it speaks MCP, not a CLI, so a silent prompt means it is working.
 
-This page describes **0.18.0**, which is what that command installs. Its
-[release notes](CHANGELOG.md#0180---2026-12-29) add stable MCP Tasks (SEP-2663)
-for durable execution, with per-request negotiation, polling, cancellation and ordinary tool results.
-On this development branch, [Unreleased](CHANGELOG.md#unreleased) stops advertising stable
-Tasks to legacy clients during initialization and retries transient Windows permission errors
-when a durable checkpoint reads the worker's response.
+This page describes **0.18.1**, which is what that command installs. Its
+[release notes](CHANGELOG.md#0181---2026-12-30) refine the stable MCP Tasks (SEP-2663)
+introduced in 0.18.0: legacy initialization no longer advertises them, and durable checkpoints
+retry transient Windows permission errors when reading the worker's response.
 `export_map_package` — results delivered as a
 self-contained map artifact: an offline HTML map with the workflow and the verification outcome
 per layer, data for ArcGIS Pro and QGIS, provenance records with no local paths — and extend the
@@ -350,7 +348,7 @@ for it:
 ```json
 {
   "spec_version": "1.0.0-draft.12",
-  "producer": {"name": "mapsmith", "version": "0.18.0"},
+  "producer": {"name": "mapsmith", "version": "0.18.1"},
   "operation": "buffer_layer",
   "parameters": {"distance_meters": 300.0},
   "inputs": [{

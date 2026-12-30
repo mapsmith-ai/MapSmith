@@ -6,6 +6,12 @@ All notable changes to MapSmith are documented here, in the format of
 
 ## [Unreleased]
 
+## [0.18.1] - 2026-12-30
+
+### Changed
+
+- Records keep declaring `spec_version` `1.0.0-draft.12`.
+
 ### Fixed
 
 - **Legacy MCP initialization no longer advertises stable Tasks when durable mode is enabled.** Modern discovery and per-request task behavior are unchanged, and the SDK-boundary comment now identifies MapSmith's own SEP-2663 implementation.
