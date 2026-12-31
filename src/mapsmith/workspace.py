@@ -176,6 +176,12 @@ def remote_reason(path: str) -> str | None:
     form = remote_form(path)
     if form is None:
         return None
+    if path.strip().lower().startswith("/vsizip/"):
+        return (
+            "/vsizip paths are not supported because MapSmith cannot bound the "
+            "compressed member before GDAL opens it; extract the archive and read "
+            "the extracted dataset"
+        )
     if root() is not None:
         return f"{form}s are not allowed inside a workspace"
     if remote_allowed():
@@ -199,6 +205,7 @@ def nonlocal_reason(path: str) -> str | None:
 
 
 _REMOTE_IN_TEXT = re.compile(r"(?i)(/vsi[a-z0-9_]*/|\b[a-z][a-z0-9+.-]*://)")
+_VIRTUAL_ZIP_IN_TEXT = re.compile(r"(?i)/vsizip/")
 
 
 def refuse_remote_in_sql(query: str) -> None:
@@ -221,6 +228,12 @@ def refuse_remote_in_sql(query: str) -> None:
     message; letting one statement read a cloud metadata endpoint is a worse
     day.
     """
+    if _VIRTUAL_ZIP_IN_TEXT.search(query):
+        raise DomainValueError(
+            "this SQL names a /vsizip path, which MapSmith cannot cost-check "
+            "before GDAL opens the nested member. Extract the archive and read "
+            "the extracted dataset instead."
+        )
     if root() is not None or remote_allowed():
         return
     match = _REMOTE_IN_TEXT.search(query)

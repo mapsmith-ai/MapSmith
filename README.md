@@ -233,6 +233,8 @@ This page describes **0.18.1**, which is what that command installs. Its
 [release notes](CHANGELOG.md#0181---2026-12-30) refine the stable MCP Tasks (SEP-2663)
 introduced in 0.18.0: legacy initialization no longer advertises them, and durable checkpoints
 retry transient Windows permission errors when reading the worker's response.
+On this development branch, [Unreleased](CHANGELOG.md#unreleased) applies the input memory
+limit to ZIP vector datasets before GDAL opens them, including previews and `run_sql`.
 `export_map_package` — results delivered as a
 self-contained map artifact: an offline HTML map with the workflow and the verification outcome
 per layer, data for ArcGIS Pro and QGIS, provenance records with no local paths — and extend the

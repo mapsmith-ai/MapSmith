@@ -22,9 +22,12 @@ from __future__ import annotations
 
 import json
 import os
-from contextlib import suppress
-from pathlib import Path
+import struct
+import zlib
+from contextlib import ExitStack, suppress
+from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any
+from zipfile import ZIP_DEFLATED, ZIP_STORED, BadZipFile, ZipFile, ZipInfo
 
 import geopandas as gpd
 
@@ -350,6 +353,7 @@ def read_vector(path: str) -> gpd.GeoDataFrame:
         _refuse_more_rows_than_the_file_pays_for(path)
         return _checked(_read_geoparquet(path, allow_no_geometry=False), path)
     refuse_ambiguous_container(path)
+    _refuse_costly_zip(path)
     return _checked(gpd.read_file(path), path)
 
 
@@ -370,6 +374,150 @@ def _refuse_more_rows_than_the_file_pays_for(path: str) -> tuple[int, int, int, 
     failure, with the file left on disk.
     """
     return refuse_costly_parquet(path)
+
+
+def _zip_metadata_error(path: str, member: ZipInfo, detail: str) -> DomainValueError:
+    return DomainValueError(
+        f"{path}: archive metadata for member {member.filename!r} {detail}. "
+        "The compressed stream and the declaration disagree. Extract the archive, "
+        "rebuild it with a standard ZIP writer, and then read the extracted dataset."
+    )
+
+
+def _shapefile_member_layer(name: str) -> str | None:
+    basename = PurePosixPath(name).name.casefold()
+    for suffix in (
+        ".shp.xml", ".shp", ".shx", ".dbf", ".prj", ".cpg", ".qix",
+        ".sbn", ".sbx", ".aih", ".ain", ".aat", ".fix",
+    ):
+        if basename.endswith(suffix):
+            return basename[: -len(suffix)]
+    return None
+
+
+def _stream_zip_member(raw: Any, path: str, member: ZipInfo, emit: Any) -> None:
+    raw.seek(member.header_offset)
+    header = raw.read(30)
+    if len(header) != 30 or header[:4] != b"PK\x03\x04":
+        raise _zip_metadata_error(path, member, "has no valid local header")
+    flags, method = struct.unpack_from("<HH", header, 6)
+    if flags & 1:
+        raise DomainValueError(
+            f"{path}: encrypted ZIP member {member.filename!r} cannot be cost-checked. "
+            "Extract it before asking MapSmith to read it."
+        )
+    if method != member.compress_type:
+        raise _zip_metadata_error(path, member, "declares two compression methods")
+    name_length, extra_length = struct.unpack_from("<HH", header, 26)
+    raw.seek(member.header_offset + 30 + name_length + extra_length)
+
+    if member.compress_type == ZIP_STORED:
+        if member.file_size != member.compress_size:
+            raise _zip_metadata_error(path, member, "has unequal stored sizes")
+        remaining = member.compress_size
+        while remaining:
+            chunk = raw.read(min(1024 * 1024, remaining))
+            if not chunk:
+                raise _zip_metadata_error(path, member, "ends before the stored data")
+            remaining -= len(chunk)
+            emit(chunk)
+        return
+    if member.compress_type != ZIP_DEFLATED:
+        raise DomainValueError(
+            f"{path}: ZIP member {member.filename!r} uses compression method "
+            f"{member.compress_type}, which MapSmith cannot cost-check safely. "
+            "Extract it with a trusted tool before asking MapSmith to read it."
+        )
+
+    decoder = zlib.decompressobj(-15)
+    fed = 0
+    while not decoder.eof:
+        chunk = raw.read(1024 * 1024)
+        if not chunk:
+            raise _zip_metadata_error(path, member, "ends before the deflate stream")
+        fed += len(chunk)
+        pending = chunk
+        while pending:
+            output = decoder.decompress(pending, 1024 * 1024)
+            pending = decoder.unconsumed_tail
+            if output:
+                emit(output)
+            if decoder.eof:
+                break
+    consumed = fed - len(decoder.unused_data)
+    if consumed != member.compress_size:
+        raise _zip_metadata_error(path, member, "has the wrong compressed size")
+
+
+def _refuse_costly_zip(path: str, layer: str | None = None) -> tuple[int, int, int, int] | None:
+    """Price a ZIP by its real decoded stream, then by its feature rows.
+
+    Python's ZipExtFile stops at the declared uncompressed size, so it cannot
+    detect a stream that hides more output behind smaller metadata. Read local
+    headers and inflate DEFLATE independently with bounded output chunks. Check
+    the real EOF, compressed size, decoded size and CRC before OGR sees the path.
+    """
+    if not str(path).lower().endswith(".zip"):
+        return None
+    on_disk = bytes_on_disk(path)
+    decoded = 0
+    allowance = limits.input_memory_allowance(on_disk)
+    with ExitStack() as stack:
+        try:
+            archive = stack.enter_context(ZipFile(path))
+            raw = stack.enter_context(Path(path).open("rb"))
+        except (OSError, BadZipFile):
+            return None  # Not a ZIP after all: leave the driver and its error in charge.
+
+        members = [member for member in archive.infolist() if not member.is_dir()]
+        if layer is not None:
+            selected = [
+                member for member in members
+                if _shapefile_member_layer(member.filename) == layer.casefold()
+            ]
+            if selected:
+                members = selected
+        for member in members:
+            member_decoded = 0
+            member_crc = 0
+
+            def emit(data: bytes, member: ZipInfo = member) -> None:
+                nonlocal decoded, member_decoded, member_crc
+                member_decoded += len(data)
+                if member_decoded > member.file_size:
+                    raise _zip_metadata_error(path, member, "has the wrong decoded size")
+                member_crc = zlib.crc32(data, member_crc)
+                decoded += len(data)
+                if limits.estimated_read_memory(0, decoded) > allowance:
+                    limits.refuse_too_costly_a_read(
+                        None, decoded, on_disk, path, complete=False
+                    )
+
+            _stream_zip_member(raw, path, member, emit)
+            if member_decoded != member.file_size:
+                raise _zip_metadata_error(path, member, "has the wrong decoded size")
+            if member_crc != member.CRC:
+                raise _zip_metadata_error(path, member, "has the wrong CRC")
+
+    import pyogrio
+
+    layers = [layer] if layer is not None else list(gpkg_layers(path) or [])
+    rows = 0
+    try:
+        for name in layers or [None]:
+            info = pyogrio.read_info(path, layer=name, force_feature_count=True)
+            count = int(info.get("features") or 0)
+            if count < 0:
+                raise DomainValueError("the driver returned no feature count")
+            rows += count
+    except (OSError, ValueError, RuntimeError) as exc:
+        raise DomainValueError(
+            f"{path} cannot be sized before it is read: its driver cannot count "
+            "the archive's features. Extract it and count the rows before asking "
+            "MapSmith to read it."
+        ) from exc
+    limits.refuse_too_costly_a_read(rows, decoded, on_disk, path)
+    return rows, decoded, 0, on_disk
 
 
 def _bytes_on_disk(file: Path) -> int:
@@ -656,15 +804,15 @@ def refuse_costly_input(path: str) -> tuple[int, int, int, int] | None:
     `calculate_field` and the DuckDB and Sedona joins hand the file to another
     engine, which streams it, and then read their own output back in full: two
     million identical rows in 30 kB went through `calculate_field` to
-    `verified: true` at 926 MB (audit). Only Parquet is counted, here as in
-    :func:`read_vector`.
+    `verified: true` at 926 MB (audit). Parquet and compressed archives are
+    counted, here as in :func:`read_vector`.
 
     Returns what the counting pass found — ``(rows, value bytes, number bytes,
     bytes on disk)`` — or None for a format whose read its size on disk bounds.
     """
     if str(path).lower().endswith(".parquet"):
         return refuse_costly_parquet(path)
-    return None
+    return _refuse_costly_zip(path)
 
 
 def refuse_costly_parquet(path: str) -> tuple[int, int, int, int]:
@@ -769,14 +917,20 @@ def estimated_row_bytes(path: str) -> tuple[float, float, int]:
     The join counts its matches before writing and prices each output row as
     the average input row. For Parquet the counting pass has just made those
     numbers, and making them refuses an input the engine may not read — the
-    same enforcement :func:`refuse_costly_input` always carried. For every
-    other format the size on disk bounds the read, so the per-row cost is the
-    file spread over its rows in the units of the estimate (held memory is
-    about the disk size); a driver that cannot count rows cheaply prices them
-    at zero and lets the read-back be the net for that case.
+    same enforcement :func:`refuse_costly_input` always carried. A ZIP uses
+    its decoded bytes and feature rows. For the remaining formats the size on
+    disk bounds the read, so the per-row cost is the file spread over its rows
+    in the units of the estimate (held memory is about the disk size); a driver
+    that cannot count rows cheaply prices them at zero and lets the read-back
+    be the net for that case.
     """
     if str(path).lower().endswith(".parquet"):
         rows, values, numbers, on_disk = refuse_costly_parquet(path)
+        if not rows:
+            return 0.0, 0.0, on_disk
+        return values / rows, numbers / rows, on_disk
+    if archive := _refuse_costly_zip(path):
+        rows, values, numbers, on_disk = archive
         if not rows:
             return 0.0, 0.0, on_disk
         return values / rows, numbers / rows, on_disk
@@ -809,11 +963,14 @@ def estimated_row_bytes(path: str) -> tuple[float, float, int]:
 def estimated_read_cost(path: str) -> tuple[int, int]:
     """``(estimated bytes to read it, bytes on disk)``, for a merge's sum.
 
-    Parquet is priced by the counting pass; every other format cannot hide
-    what it holds, so its read costs about what it occupies.
+    Parquet and ZIP inputs are priced by their counting passes; the remaining
+    formats cannot hide what they hold, so their read costs about what they occupy.
     """
     if str(path).lower().endswith(".parquet"):
         rows, values, numbers, on_disk = refuse_costly_parquet(path)
+        return limits.estimated_read_memory(rows, values, numbers), on_disk
+    if archive := _refuse_costly_zip(path):
+        rows, values, numbers, on_disk = archive
         return limits.estimated_read_memory(rows, values, numbers), on_disk
     on_disk = bytes_on_disk(path)
     return on_disk, on_disk
@@ -857,6 +1014,7 @@ def read_named_layer(path: str, layer: str) -> gpd.GeoDataFrame:
             "feature counts and geometry types."
         )
     _refuse_declared(path)
+    _refuse_costly_zip(path, layer=layer)
     return _checked(gpd.read_file(path, layer=layer), path)
 
 
@@ -914,6 +1072,7 @@ def read_vector_capped(path: str, cap: int) -> tuple[gpd.GeoDataFrame, int, list
     import pyogrio
 
     refuse_ambiguous_container(path)
+    _refuse_costly_zip(path)
     info = pyogrio.read_info(path)
     total = int(info.get("features") or -1)
     meta_bounds = info.get("total_bounds")

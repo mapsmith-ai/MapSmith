@@ -1,8 +1,9 @@
 """What a vector read may cost, estimated before anything is materialised.
 
-Reading costs memory by the row and by the decoded byte. Every format but one
-pays for both on disk, so the size of the file bounds the read; Parquet stores
-a repeated value once. Measured through `readers.read_vector`: five million
+Reading costs memory by the row and by the decoded byte. Uncompressed formats
+pay for both on disk, so the size of the file bounds the read; Parquet stores
+a repeated value once and a ZIP hides the decoded size behind compression.
+Measured through `readers.read_vector`: five million
 identical points are 80 kB on disk and 2 GB to open, and 100 000 identical
 polygons of 100 vertices are 32 kB and 541 MB.
 
@@ -14,7 +15,11 @@ open a file themselves. These tests are the cases it found.
 
 from __future__ import annotations
 
+import io
+import struct
+import zlib
 from pathlib import Path
+from zipfile import ZIP_DEFLATED, ZipFile
 
 import geopandas as gpd
 import numpy as np
@@ -36,6 +41,63 @@ def _repeated(path: Path, rows: int) -> str:
     )
     frame.to_parquet(path, compression="zstd")
     return str(path)
+
+
+def _repeated_zip(path: Path, rows: int) -> str:
+    """The same repeated layer as GeoJSON inside one deflated archive."""
+    source = path.parent / "stations.geojson"
+    frame = gpd.GeoDataFrame(
+        {"name": ["one station"] * rows},
+        geometry=[Point(500000.0, 4649776.0)] * rows,
+        crs=CRS,
+    )
+    frame.to_file(source, driver="GeoJSON")
+    with ZipFile(path, "w", compression=ZIP_DEFLATED) as archive:
+        archive.write(source, arcname="stations.geojson")
+    return str(path)
+
+
+def _archive_declared_bytes(path: str) -> int:
+    with ZipFile(path) as archive:
+        return sum(member.file_size for member in archive.infolist())
+
+
+def _understated_zip() -> tuple[bytes, bytes]:
+    prefix = (
+        b'{"type":"FeatureCollection","features":['
+        b'{"type":"Feature","properties":{},'
+        b'"geometry":{"type":"Point","coordinates":[0,0]}}]}'
+    )
+    plaintext = prefix + b" " * (1024 * 1024)
+    buffer = io.BytesIO()
+    with ZipFile(buffer, "w", compression=ZIP_DEFLATED) as archive:
+        archive.writestr("one.geojson", plaintext)
+    data = bytearray(buffer.getvalue())
+    local = data.index(b"PK\x03\x04")
+    central = data.rindex(b"PK\x01\x02")
+    crc = zlib.crc32(prefix) & 0xFFFFFFFF
+    struct.pack_into("<I", data, local + 14, crc)
+    struct.pack_into("<I", data, local + 22, len(prefix))
+    struct.pack_into("<I", data, central + 16, crc)
+    struct.pack_into("<I", data, central + 24, len(prefix))
+    return bytes(data), prefix
+
+
+def _shapefile_layers_zip(path: Path) -> tuple[int, int]:
+    sizes = {}
+    for layer, rows in (("small", 2), ("large", 2000)):
+        folder = path.parent / layer
+        folder.mkdir()
+        frame = gpd.GeoDataFrame(
+            geometry=[Point(500000.0, 4649776.0)] * rows, crs=CRS
+        )
+        frame.to_file(folder / f"{layer}.shp")
+        sizes[layer] = sum(member.stat().st_size for member in folder.iterdir())
+    with ZipFile(path, "w", compression=ZIP_DEFLATED) as archive:
+        for layer in ("small", "large"):
+            for member in (path.parent / layer).iterdir():
+                archive.write(member, arcname=member.name)
+    return sizes["small"], sizes["large"]
 
 
 def _scattered(path: Path, rows: int) -> str:
@@ -108,6 +170,90 @@ def test_an_ordinary_file_over_the_budget_is_read_because_its_size_pays_for_it(
     assert estimate > 1_000_000
     assert limits.input_memory_allowance(Path(path).stat().st_size) >= estimate
     assert len(readers.read_vector(path)) == 5000
+
+
+def test_a_zip_is_refused_by_real_decoded_bytes_before_a_frame_is_opened(monkeypatch, tmp_path):
+    path = _repeated_zip(tmp_path / "stations.zip", 5000)
+    monkeypatch.setenv(limits.MAX_INPUT_MEMORY_ENV, "1000000")
+    assert _archive_declared_bytes(path) * limits.INPUT_MEMORY_PER_VALUE_BYTE > 1_000_000
+
+    def never(*args, **kwargs):
+        raise AssertionError("the archive was materialised before its cost was refused")
+
+    monkeypatch.setattr(readers.gpd, "read_file", never)
+    import pyogrio
+
+    monkeypatch.setattr(pyogrio, "read_info", never)
+    with pytest.raises(ValueError, match=limits.MAX_INPUT_MEMORY_ENV) as refusal:
+        readers.read_vector(path)
+    assert "holds 0 rows" not in str(refusal.value)
+
+
+def test_a_zip_feature_count_is_added_after_the_bounded_decompression_pass(monkeypatch, tmp_path):
+    rows = 1000
+    path = _repeated_zip(tmp_path / "stations.zip", rows)
+    decoded = _archive_declared_bytes(path) * limits.INPUT_MEMORY_PER_VALUE_BYTE
+    allowance = decoded + rows * limits.INPUT_MEMORY_PER_ROW - 1
+    monkeypatch.setenv(limits.MAX_INPUT_MEMORY_ENV, str(allowance))
+    assert limits.input_memory_allowance(Path(path).stat().st_size) == allowance
+
+    with pytest.raises(ValueError, match=rf"holds {rows:,} rows"):
+        readers.read_vector(path)
+
+    monkeypatch.setenv(limits.MAX_INPUT_MEMORY_ENV, str(allowance + 1))
+    assert len(readers.read_vector(path)) == rows
+
+
+def test_an_engine_that_opens_a_zip_itself_asks_for_the_same_cost_check(monkeypatch, tmp_path):
+    path = _repeated_zip(tmp_path / "stations.zip", 5000)
+    monkeypatch.setenv(limits.MAX_INPUT_MEMORY_ENV, "1000000")
+    with pytest.raises(ValueError, match=limits.MAX_INPUT_MEMORY_ENV):
+        readers.refuse_costly_input(path)
+
+
+def test_zip_metadata_cannot_hide_the_real_deflate_stream(monkeypatch, tmp_path):
+    data, prefix = _understated_zip()
+    path = tmp_path / "understated.zip"
+    path.write_bytes(data)
+    with ZipFile(path) as archive:
+        assert archive.read("one.geojson") == prefix
+
+    def never(*args, **kwargs):
+        raise AssertionError("OGR saw an archive whose metadata disagrees with its stream")
+
+    monkeypatch.setattr(readers.gpd, "read_file", never)
+    with pytest.raises(ValueError, match="archive metadata"):
+        readers.read_vector(str(path))
+
+
+def test_a_capped_preview_read_does_not_bypass_the_zip_cost_check(monkeypatch, tmp_path):
+    path = _repeated_zip(tmp_path / "stations.zip", 5000)
+    monkeypatch.setenv(limits.MAX_INPUT_MEMORY_ENV, "1000000")
+    with pytest.raises(ValueError, match=limits.MAX_INPUT_MEMORY_ENV):
+        readers.read_vector_capped(path, 1)
+
+
+def test_a_named_shapefile_layer_pays_for_its_own_members(monkeypatch, tmp_path):
+    path = tmp_path / "layers.zip"
+    small_bytes, large_bytes = _shapefile_layers_zip(path)
+    small_cost = small_bytes * limits.INPUT_MEMORY_PER_VALUE_BYTE + 2 * limits.INPUT_MEMORY_PER_ROW
+    large_cost = large_bytes * limits.INPUT_MEMORY_PER_VALUE_BYTE + 2000 * limits.INPUT_MEMORY_PER_ROW
+    assert small_cost < large_cost
+    monkeypatch.setenv(limits.MAX_INPUT_MEMORY_ENV, str(small_cost))
+
+    assert len(readers.read_named_layer(str(path), "small")) == 2
+    with pytest.raises(ValueError, match=limits.MAX_INPUT_MEMORY_ENV):
+        readers.read_named_layer(str(path), "large")
+
+
+def test_zip_cost_helpers_use_the_same_counting_pass(monkeypatch, tmp_path):
+    path = _repeated_zip(tmp_path / "stations.zip", 1000)
+    monkeypatch.setenv(limits.MAX_INPUT_MEMORY_ENV, "100000000")
+    rows, values, numbers, on_disk = readers.refuse_costly_input(path)
+    assert readers.estimated_row_bytes(path) == (values / rows, numbers / rows, on_disk)
+    assert readers.estimated_read_cost(path) == (
+        limits.estimated_read_memory(rows, values, numbers), on_disk
+    )
 
 
 def test_a_regular_grid_within_the_budget_is_read_however_well_it_compresses(

@@ -537,3 +537,31 @@ def test_run_sql_does_not_refuse_a_column_called_load():
         "SELECT * FROM (SELECT NULL AS load) t WHERE load IS NULL",
     ):
         duckdb_engine.run_sql(query)
+
+
+def test_run_sql_preflights_a_zip_before_preview_and_copy(ws, monkeypatch):
+    from zipfile import ZIP_DEFLATED, ZipFile
+
+    import geopandas as gpd
+    from shapely.geometry import Point
+
+    from mapsmith import limits
+
+    source = ws / "stations.geojson"
+    gpd.GeoDataFrame(
+        {"name": ["one station"] * 5000},
+        geometry=[Point(500000.0, 4649776.0)] * 5000,
+        crs="EPSG:32632",
+    ).to_file(source, driver="GeoJSON")
+    archive = ws / "stations.zip"
+    with ZipFile(archive, "w", compression=ZIP_DEFLATED) as zipped:
+        zipped.write(source, arcname="stations.geojson")
+    monkeypatch.setenv(limits.MAX_INPUT_MEMORY_ENV, "1000000")
+    query = f"SELECT * FROM ST_Read('{archive.as_posix()}')"
+
+    with pytest.raises(ValueError, match=limits.MAX_INPUT_MEMORY_ENV):
+        duckdb_engine.run_sql(query)
+    output = ws / "result.parquet"
+    with pytest.raises(ValueError, match=limits.MAX_INPUT_MEMORY_ENV):
+        duckdb_engine.run_sql(query, output_path=str(output))
+    assert not output.exists()

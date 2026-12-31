@@ -529,6 +529,22 @@ and the DuckDB and Sedona joins, which hand the file to another engine and
 then read their own output back whole, ask first too. Unbounded in every
 release up to 0.13.0, and found by our own review after it, not reported.
 
+A ZIP archive is the second exception: its compressed size does not bound what
+GDAL materialises. Before opening a vector `.zip`, MapSmith reads the local
+headers and inflates DEFLATE members itself in bounded chunks, stopping as soon
+as the real decoded bytes exceed the allowance. It checks the stream's actual
+EOF, compressed and decoded sizes and CRC rather than trusting ZIP metadata;
+Python's own ZIP reader stops at the declared uncompressed size and cannot make
+this check. Stored members are counted and checked too; unsupported compression
+methods and inconsistent archives are refused with instructions to extract them
+first. Only after that pass does a bounded `pyogrio` pass add the feature count.
+A named Shapefile layer is priced from its own members and sidecars, not from
+other layers beside it. Ordinary reads, named layers, capped previews, join
+estimates and `run_sql` all use the same check. `/vsizip` is refused because a
+nested virtual member has no controlled archive preflight. This limits both the
+decompression work before the read and the estimated materialised frame; it is
+not a claim that every GDAL driver or every possible archive format is bounded.
+
 **What an operation writes** is bounded too, against what its inputs pay for.
 The limit is per input, and a join of a thousand points with a thousand
 polygons that all overlap writes a million rows from two files of 13 kB. Each

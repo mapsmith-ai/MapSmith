@@ -6,6 +6,10 @@ All notable changes to MapSmith are documented here, in the format of
 
 ## [Unreleased]
 
+### Fixed
+
+- **ZIP vector inputs now pass the same memory limit as Parquet before GDAL opens them.** MapSmith validates the real compressed stream with bounded decompression, adds the feature count and applies the check to ordinary reads, named layers, previews, joins and `run_sql`. Inconsistent archive metadata and `/vsizip` paths are refused instead of bypassing the limit.
+
 ## [0.18.1] - 2026-12-30
 
 ### Changed
