@@ -55,6 +55,15 @@ def run(input_path: str, distance_meters: float, output_path: str):
         output.with_suffix(".started").write_text(str(os.getpid()), encoding="utf-8")
         while True:
             time.sleep(60)
+    if mode == "pause":
+        workspace = Path(os.environ["MAPSMITH_WORKSPACE"])
+        attempted = workspace / "pause-attempted"
+        first_attempt = not attempted.exists()
+        attempted.write_text("started", encoding="utf-8")
+        if first_attempt:
+            output.with_suffix(".started").write_text(str(os.getpid()), encoding="utf-8")
+            while not (workspace / "pause.release").exists():
+                time.sleep(0.05)
     if mode == "domain-error":
         raise DomainValueError("controlled domain failure")
     if mode == "error-with-path":
