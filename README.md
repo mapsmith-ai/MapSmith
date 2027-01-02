@@ -229,12 +229,8 @@ or from a terminal: `code --add-mcp '{"name":"mapsmith","command":"uvx","args":[
 To check it runs before wiring a client, `uvx mapsmith` starts the server on stdio
 (Ctrl-C to quit) — it speaks MCP, not a CLI, so a silent prompt means it is working.
 
-This page describes **0.18.1**, which is what that command installs. Its
-[release notes](CHANGELOG.md#0181---2026-12-30) refine the stable MCP Tasks (SEP-2663)
-introduced in 0.18.0: legacy initialization no longer advertises them, and durable checkpoints
-retry transient Windows permission errors when reading the worker's response.
-On this development branch, [Unreleased](CHANGELOG.md#unreleased) applies the input memory
-limit to ZIP vector datasets before GDAL opens them, including previews and `run_sql`.
+This page describes **0.18.2**, which is what that command installs. Its
+[release notes](CHANGELOG.md#0182---2027-01-02) bound ZIP input cost before GDAL and add durable/MCP load verification.
 `export_map_package` — results delivered as a
 self-contained map artifact: an offline HTML map with the workflow and the verification outcome
 per layer, data for ArcGIS Pro and QGIS, provenance records with no local paths — and extend the
@@ -350,7 +346,7 @@ for it:
 ```json
 {
   "spec_version": "1.0.0-draft.12",
-  "producer": {"name": "mapsmith", "version": "0.18.1"},
+  "producer": {"name": "mapsmith", "version": "0.18.2"},
   "operation": "buffer_layer",
   "parameters": {"distance_meters": 300.0},
   "inputs": [{

@@ -6,9 +6,19 @@ All notable changes to MapSmith are documented here, in the format of
 
 ## [Unreleased]
 
+### Changed
+
+- Records keep declaring `spec_version` `1.0.0-draft.12`.
+
+## [0.18.2] - 2027-01-02
+
+### Added
+
+- **Durable/MCP load verification.** A configurable harness drives real PostgreSQL workers and legacy, modern and stable-Tasks MCP clients over stdio and HTTP, with replay, idempotency conflicts, cancellation during execution, owner-kill recovery, artifact/digest checks and JSON reports. Worker crashes are release-gate failures, while throughput and latency are reported as measurements, never as targets chosen after the run.
+
 ### Fixed
 
-- **ZIP vector inputs now pass the same memory limit as Parquet before GDAL opens them.** MapSmith validates the real compressed stream with bounded decompression, adds the feature count and applies the check to ordinary reads, named layers, previews, joins and `run_sql`. Inconsistent archive metadata and `/vsizip` paths are refused instead of bypassing the limit.
+- **ZIP vector inputs now pass the same memory limit as Parquet before GDAL or the CRS reader opens them.** MapSmith validates the real compressed stream with bounded decompression, adds the feature count and applies the check to ordinary reads, named layers, previews, dataset descriptions, joins and every `run_sql` ZIP read site, including replacement scans, lists, globs and `ST_Read_Meta`. Literal Shapefile layer selections retain their scoped cost. Inconsistent archive metadata and `/vsizip` paths are refused instead of bypassing the limit.
 
 ## [0.18.1] - 2026-12-30
 
