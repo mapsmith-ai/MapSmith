@@ -765,15 +765,15 @@ organisation on purpose: an evaluation that lives inside the thing it
 evaluates is dismissed in one line, and it would deserve it. Current results:
 [argleton.org](https://argleton.org), rendered by CI from real runs.
 
-What it says about MapSmith 0.14.1 (all thirty-three families, engine tier, `spec_commit`
-[`e4647e8`](https://github.com/argleton/argleton/tree/main/results/2026-12-08-trap-036)):
+What it says about MapSmith 0.18.1 (all thirty-three families, engine tier, `spec_commit`
+[`25565c9`](https://github.com/argleton/argleton/tree/main/results/2027-01-02-mapsmith-v0-18-1)):
 
 | | silent error rate | completion rate | traps run | not applicable |
 |---|---|---|---|---|
 | MapSmith | **0.00** | 1.00 | 36 | 0 |
 | naive composition (read file, take statistic) | 0.8611 | 1.00 | 36 | 0 |
 
-The current run measures the 0.14.1 release. The thirty-third family asks for the
+The current run measures the 0.18.1 release. The thirty-third family asks for the
 longitudinal slope of a 45-degree route across a plane that rises 2 percent toward
 east: the answer is 1.41 percent, while the terrain's slope under the route is 2.00.
 MapSmith's longitudinal grade keeps those quantities apart; the naive composition,
