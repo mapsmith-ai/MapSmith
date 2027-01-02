@@ -294,3 +294,43 @@ def test_artifact_validation_checks_the_provenance_dataset_digest(tmp_path):
     ]
 
     assert durable_load._artifact_errors(records, tmp_path) == ["PROVENANCE_DIGEST_MISMATCH"]
+
+
+def test_artifact_validation_requires_the_manifest_in_the_seal(tmp_path):
+    import hashlib
+
+    output = tmp_path / "result.parquet"
+    output.write_bytes(b"actual dataset")
+    manifest = Path(str(output) + ".provenance.json")
+    manifest.write_text(
+        json.dumps({"output": {"sha256": hashlib.sha256(b"actual dataset").hexdigest()}}),
+        encoding="utf-8",
+    )
+    digest = hashlib.sha256(b"actual dataset").hexdigest()
+    seal = tmp_path / ".mapsmith" / "jobs" / "job" / "attempts" / "1" / "seal.json"
+    seal.parent.mkdir(parents=True)
+    seal.write_text(
+        json.dumps(
+            {
+                "attempt": 1,
+                "artifacts": [
+                    {
+                        "final_path": str(output),
+                        "digest": digest,
+                        "members": [{"final_path": str(output), "digest": digest}],
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    records = [
+        {
+            "job_id": "job",
+            "attempt": 1,
+            "status": "succeeded",
+            "specification": {"output": output, "expected": "succeeded"},
+        }
+    ]
+
+    assert durable_load._artifact_errors(records, tmp_path) == ["MISSING_EXPECTED_OUTPUT"]

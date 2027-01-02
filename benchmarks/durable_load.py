@@ -443,7 +443,7 @@ def _artifact_errors(records: list[dict], workspace: Path) -> list[str]:
         if any(not final.is_file() or sha256_of(final) != digest for final, digest in members):
             errors.append("SEAL_DIGEST_MISMATCH")
             continue
-        expected_paths = {output.resolve()}
+        expected_paths = {output.resolve(), manifest.resolve()}
         if record["specification"].get("operation") == "execute_plan":
             expected_paths.add(plan_manifest.resolve())
         member_paths = {path.resolve() for path, _ in members}
