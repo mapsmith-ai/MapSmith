@@ -306,7 +306,7 @@ def refuse_unchecked_crs_and_paths(query: str, con: Any) -> None:
     globs, so a pattern is matched by the same engine, under the same sandbox,
     that will read it.
     """
-    from . import workspace
+    from . import readers, workspace
 
     if workspace.root() is None:
         return
@@ -318,7 +318,7 @@ def refuse_unchecked_crs_and_paths(query: str, con: Any) -> None:
             f"before they run ({tree.get('error_message', 'unreadable')}). Write the query as one or "
             "more SELECTs; to keep a result, pass output_path instead of COPY or CREATE TABLE."
         )
-    _walk(tree, set(), con)
+    _walk(tree, set(), con, on_zip=readers._refuse_costly_zip_stream)
 
 
 def refuse_missing_gdal_layer(query: str, con: Any) -> None:
@@ -426,27 +426,15 @@ def declared_paths(query: str, con: Any) -> list[str]:
     return paths
 
 
-def declared_st_read_layers(query: str, con: Any) -> list[tuple[str, str | None]]:
-    """Literal ``(path, layer)`` selections, with ``None`` meaning the whole archive."""
+def declared_zip_layers(query: str, con: Any) -> list[tuple[str, str | None]]:
+    """Every resolved ZIP read site and its optional literal ``ST_Read`` layer."""
     raw = con.execute("SELECT json_serialize_sql(?::VARCHAR)", [query]).fetchall()[0][0]
     selections = []
-    for node in _functions_named(json.loads(raw), "st_read"):
-        children = _function_children(node)
-        if not children:
-            continue
-        path = _constant(children[0])
-        if path is None or path[0] != "VARCHAR" or path[1] is None:
-            continue
-        layer_node = _named_argument(children, "layer")
-        layer_constant = _constant(layer_node) if layer_node is not None else None
-        layer = (
-            str(layer_constant[1])
-            if layer_constant is not None
-            and layer_constant[0] == "VARCHAR"
-            and layer_constant[1] is not None
-            else None
-        )
-        selections.append((str(path[1]), layer))
+
+    def collect(path: str, layer: str | None) -> None:
+        selections.append((path, layer))
+
+    _walk(json.loads(raw), set(), con, on_zip=collect)
     return selections
 
 
@@ -455,11 +443,12 @@ def _walk(
     ctes: set[str],
     con: Any,
     on_path: Callable[[str], None] | None = None,
+    on_zip: Callable[[str, str | None], None] | None = None,
 ) -> None:
     """Visit nodes with the CTE names visible in this exact lexical scope."""
     if isinstance(node, list):
         for item in node:
-            _walk(item, ctes, con, on_path)
+            _walk(item, ctes, con, on_path, on_zip)
         return
     if not isinstance(node, dict):
         return
@@ -482,12 +471,27 @@ def _walk(
                 "use a supported file reader so provenance can name every input"
             )
         if name in _DATASET_READERS:
+            layer_name = None
+            if name == "st_read":
+                layer_node = _named_argument(children, "layer")
+                layer_constant = _constant(layer_node) if layer_node is not None else None
+                if (
+                    layer_constant is not None
+                    and layer_constant[0] == "VARCHAR"
+                    and layer_constant[1] is not None
+                ):
+                    layer_name = str(layer_constant[1])
             for child in children:
                 alias, value = _argument(child)
                 if alias in ("", "sibling_files"):
                     for path in _literal_paths(name, value):
                         _check_path(
-                            path, con, gdal=name in _GDAL_READERS and alias == "", on_path=on_path
+                            path,
+                            con,
+                            gdal=name in _GDAL_READERS and alias == "",
+                            on_path=on_path,
+                            on_zip=on_zip,
+                            layer=layer_name,
                         )
                 elif alias == "open_options":
                     raise DomainValueError(
@@ -500,14 +504,20 @@ def _walk(
                 alias, value = _argument(child)
                 if alias in ("", "sibling_files"):
                     for path in _literal_paths(name, value):
-                        _check_path(path, con, gdal=False, on_path=on_path)
+                        _check_path(path, con, gdal=False, on_path=on_path, on_zip=on_zip)
     if node.get("type") == "BASE_TABLE":
         # Replacement scans are not limited to names with an extension. Only a
         # CTE visible in this scope can shadow one; a nested CTE cannot hide a
         # file read by its parent query.
         table = str(node.get("table_name", ""))
         if table and table.lower() not in local_ctes:
-            _check_path(table, con, gdal=not _NATIVE_SCAN.search(table), on_path=on_path)
+            _check_path(
+                table,
+                con,
+                gdal=not _NATIVE_SCAN.search(table),
+                on_path=on_path,
+                on_zip=on_zip,
+            )
     modifiers = node.get("user_type_modifiers")
     if modifiers:
         # GEOMETRY('…') carries a CRS in the type, and DuckDB resolves it.
@@ -524,7 +534,7 @@ def _walk(
                 _check_crs_text("a GEOMETRY type", str(constant[1]))
     for key, value in node.items():
         if key != "cte_map":
-            _walk(value, local_ctes, con, on_path)
+            _walk(value, local_ctes, con, on_path, on_zip)
             continue
         visible = set(ctes)
         for entry in entries:
@@ -532,7 +542,7 @@ def _walk(
             value = entry.get("value") or {}
             query_node = (value.get("query") or {}).get("node") or {}
             if query_node.get("type") != "RECURSIVE_CTE_NODE":
-                _walk(value, visible, con, on_path)
+                _walk(value, visible, con, on_path, on_zip)
             else:
                 initial = query_node.get("left")
                 recursive = query_node.get("right")
@@ -541,9 +551,9 @@ def _walk(
                 remainder["query"]["node"] = {
                     key: part for key, part in query_node.items() if key not in ("left", "right")
                 }
-                _walk(remainder, visible, con, on_path)
-                _walk(initial, visible, con, on_path)
-                _walk(recursive, visible | {name}, con, on_path)
+                _walk(remainder, visible, con, on_path, on_zip)
+                _walk(initial, visible, con, on_path, on_zip)
+                _walk(recursive, visible | {name}, con, on_path, on_zip)
             visible.add(name)
 
 
@@ -674,10 +684,17 @@ def _check_path(
     con: Any,
     gdal: bool = False,
     on_path: Callable[[str], None] | None = None,
+    on_zip: Callable[[str, str | None], None] | None = None,
+    layer: str | None = None,
 ) -> None:
     for resolved in _expand_paths(path, con):
+        from . import workspace
+
+        workspace.guard(resolved, "run_sql", check_crs=False)
         if on_path is not None:
             on_path(resolved)
+        if on_zip is not None and resolved.lower().endswith(".zip"):
+            on_zip(resolved, layer)
         _check_one_path(resolved, gdal)
 
 

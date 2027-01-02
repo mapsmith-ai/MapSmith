@@ -7,6 +7,9 @@ leave open (prefix matching vs traversal), so a duckdb version bump that
 weakens the sandbox fails CI here.
 """
 
+from pathlib import Path
+from zipfile import ZipFile
+
 import pytest
 
 duckdb = pytest.importorskip("duckdb")
@@ -599,3 +602,46 @@ def test_run_sql_charges_only_the_named_zip_layer(ws, monkeypatch):
                 query, output_path=str(output) if output is not None else None
             )
         assert checked[-1] == (archive.as_posix(), "small")
+
+
+def test_run_sql_preflights_every_supported_zip_read_form(ws, monkeypatch):
+    from mapsmith import limits
+    from test_input_feature_limit import _repeated_zip
+
+    archive = _repeated_zip(ws / "stations.zip", 5000)
+    monkeypatch.setenv(limits.MAX_INPUT_MEMORY_ENV, "1000000")
+    path = Path(archive).as_posix()
+    glob = (ws / "*.zip").as_posix()
+    queries = [
+        f"SELECT * FROM '{path}'",
+        f"SELECT * FROM ST_Read(['{path}'])",
+        f"SELECT * FROM ST_Read('{glob}')",
+        f"SELECT * FROM ST_Read_Meta('{path}')",
+    ]
+
+    for query in queries:
+        for output in (None, ws / "result.parquet"):
+            with pytest.raises(ValueError, match=limits.MAX_INPUT_MEMORY_ENV):
+                duckdb_engine.run_sql(
+                    query, output_path=str(output) if output is not None else None
+                )
+
+
+def test_workspace_sql_prices_zip_before_any_crs_read(ws, monkeypatch):
+    from mapsmith import crs_policy, limits
+    from test_input_feature_limit import _repeated_zip
+
+    archive = _repeated_zip(ws / "stations.zip", 5000)
+    monkeypatch.setenv(limits.MAX_INPUT_MEMORY_ENV, "1000000")
+
+    def too_early(*args, **kwargs):
+        raise AssertionError("CRS or whole-member reading happened before ZIP pricing")
+
+    monkeypatch.setattr(ZipFile, "read", too_early)
+    monkeypatch.setattr(crs_policy, "refuse_declared_in_file", too_early)
+    for query in (
+        f"SELECT * FROM ST_Read('{Path(archive).as_posix()}')",
+        f"SELECT * FROM '{Path(archive).as_posix()}'",
+    ):
+        with pytest.raises(ValueError, match=limits.MAX_INPUT_MEMORY_ENV):
+            duckdb_engine.run_sql(query)
