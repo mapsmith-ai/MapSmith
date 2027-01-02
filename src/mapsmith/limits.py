@@ -193,7 +193,7 @@ def input_memory_allowance(bytes_on_disk: int) -> int:
 
 
 def refuse_too_costly_a_read(
-    rows: int,
+    rows: int | None,
     value_bytes: int,
     bytes_on_disk: int,
     path: str,
@@ -207,10 +207,11 @@ def refuse_too_costly_a_read(
     a repeated value once: neither the size of the file nor its footer shows
     what opening it takes. `value_bytes` is what its columns decode to;
     `complete` is False when the count stopped early because the estimate had
-    already passed the allowance.
+    already passed the allowance. ``rows=None`` means the decoded bytes alone
+    crossed that line before a feature count was available.
     """
     allowance = input_memory_allowance(bytes_on_disk)
-    estimate = estimated_read_memory(rows, value_bytes, number_bytes)
+    estimate = estimated_read_memory(rows or 0, value_bytes, number_bytes)
     if estimate > allowance:
         counted = value_bytes + number_bytes
         values = (
@@ -219,8 +220,9 @@ def refuse_too_costly_a_read(
             else ""
         )
         megabytes = math.ceil(estimate / 1e6)
+        row_text = "an unknown number of rows" if rows is None else f"{rows:,} rows"
         raise DomainValueError(
-            f"{path} holds {rows:,} rows{values} in {bytes_on_disk:,} bytes on disk. "
+            f"{path} holds {row_text}{values} in {bytes_on_disk:,} bytes on disk. "
             f"Reading it is estimated to take {megabytes:,} MB"
             + ("" if complete else " or more")
             + f", over this server's limit of {math.floor(allowance / 1e6):,} MB for "

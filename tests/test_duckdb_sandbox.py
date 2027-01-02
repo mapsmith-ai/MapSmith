@@ -7,6 +7,9 @@ leave open (prefix matching vs traversal), so a duckdb version bump that
 weakens the sandbox fails CI here.
 """
 
+from pathlib import Path
+from zipfile import ZipFile
+
 import pytest
 
 duckdb = pytest.importorskip("duckdb")
@@ -537,3 +540,108 @@ def test_run_sql_does_not_refuse_a_column_called_load():
         "SELECT * FROM (SELECT NULL AS load) t WHERE load IS NULL",
     ):
         duckdb_engine.run_sql(query)
+
+
+def test_run_sql_preflights_a_zip_before_preview_and_copy(ws, monkeypatch):
+    from zipfile import ZIP_DEFLATED, ZipFile
+
+    import geopandas as gpd
+    from shapely.geometry import Point
+
+    from mapsmith import limits
+
+    source = ws / "stations.geojson"
+    gpd.GeoDataFrame(
+        {"name": ["one station"] * 5000},
+        geometry=[Point(500000.0, 4649776.0)] * 5000,
+        crs="EPSG:32632",
+    ).to_file(source, driver="GeoJSON")
+    archive = ws / "stations.zip"
+    with ZipFile(archive, "w", compression=ZIP_DEFLATED) as zipped:
+        zipped.write(source, arcname="stations.geojson")
+    monkeypatch.setenv(limits.MAX_INPUT_MEMORY_ENV, "1000000")
+    query = f"SELECT * FROM ST_Read('{archive.as_posix()}')"
+
+    with pytest.raises(ValueError, match=limits.MAX_INPUT_MEMORY_ENV):
+        duckdb_engine.run_sql(query)
+    output = ws / "result.parquet"
+    with pytest.raises(ValueError, match=limits.MAX_INPUT_MEMORY_ENV):
+        duckdb_engine.run_sql(query, output_path=str(output))
+    assert not output.exists()
+
+
+def test_run_sql_charges_only_the_named_zip_layer(ws, monkeypatch):
+    from mapsmith import limits, readers
+    from test_input_feature_limit import _shapefile_layers_zip
+
+    archive = ws / "layers.zip"
+    small_bytes, large_bytes = _shapefile_layers_zip(archive)
+    small_cost = small_bytes * limits.INPUT_MEMORY_PER_VALUE_BYTE + 2 * limits.INPUT_MEMORY_PER_ROW
+    large_cost = large_bytes * limits.INPUT_MEMORY_PER_VALUE_BYTE + 2000 * limits.INPUT_MEMORY_PER_ROW
+    assert small_cost < large_cost
+    monkeypatch.setenv(limits.MAX_INPUT_MEMORY_ENV, str(small_cost))
+    query = f"SELECT * FROM ST_Read('{archive.as_posix()}', layer := 'small')"
+    checked = []
+    real_check = readers._refuse_costly_zip
+
+    def checked_zip(path, layer=None):
+        checked.append((path, layer))
+        return real_check(path, layer=layer)
+
+    class Prechecked(Exception):
+        pass
+
+    def stop_after_pricing(*args, **kwargs):
+        raise Prechecked
+
+    monkeypatch.setattr(readers, "_refuse_costly_zip", checked_zip)
+    monkeypatch.setattr(duckdb_engine.sql_policy, "refuse_missing_gdal_layer", stop_after_pricing)
+    for output in (None, ws / "result.parquet"):
+        with pytest.raises(Prechecked):
+            duckdb_engine.run_sql(
+                query, output_path=str(output) if output is not None else None
+            )
+        assert checked[-1] == (archive.as_posix(), "small")
+
+
+def test_run_sql_preflights_every_supported_zip_read_form(ws, monkeypatch):
+    from mapsmith import limits
+    from test_input_feature_limit import _repeated_zip
+
+    archive = _repeated_zip(ws / "stations.zip", 5000)
+    monkeypatch.setenv(limits.MAX_INPUT_MEMORY_ENV, "1000000")
+    path = Path(archive).as_posix()
+    glob = (ws / "*.zip").as_posix()
+    queries = [
+        f"SELECT * FROM '{path}'",
+        f"SELECT * FROM ST_Read(['{path}'])",
+        f"SELECT * FROM ST_Read('{glob}')",
+        f"SELECT * FROM ST_Read_Meta('{path}')",
+    ]
+
+    for query in queries:
+        for output in (None, ws / "result.parquet"):
+            with pytest.raises(ValueError, match=limits.MAX_INPUT_MEMORY_ENV):
+                duckdb_engine.run_sql(
+                    query, output_path=str(output) if output is not None else None
+                )
+
+
+def test_workspace_sql_prices_zip_before_any_crs_read(ws, monkeypatch):
+    from mapsmith import crs_policy, limits
+    from test_input_feature_limit import _repeated_zip
+
+    archive = _repeated_zip(ws / "stations.zip", 5000)
+    monkeypatch.setenv(limits.MAX_INPUT_MEMORY_ENV, "1000000")
+
+    def too_early(*args, **kwargs):
+        raise AssertionError("CRS or whole-member reading happened before ZIP pricing")
+
+    monkeypatch.setattr(ZipFile, "read", too_early)
+    monkeypatch.setattr(crs_policy, "refuse_declared_in_file", too_early)
+    for query in (
+        f"SELECT * FROM ST_Read('{Path(archive).as_posix()}')",
+        f"SELECT * FROM '{Path(archive).as_posix()}'",
+    ):
+        with pytest.raises(ValueError, match=limits.MAX_INPUT_MEMORY_ENV):
+            duckdb_engine.run_sql(query)

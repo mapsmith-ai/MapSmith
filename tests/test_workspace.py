@@ -207,3 +207,13 @@ def test_a_windows_device_name_is_not_a_file():
     # Names that merely start with a device name are ordinary files.
     for good in ("/data/console.parquet", "/data/nullable.tif", "/data/aux_data.gpkg"):
         assert workspace.hard_refusal_reason(good) is None, good
+
+
+def test_vsizip_is_refused_even_when_remote_reads_are_enabled(monkeypatch):
+    monkeypatch.delenv("MAPSMITH_WORKSPACE", raising=False)
+    monkeypatch.setenv("MAPSMITH_ALLOW_REMOTE", "1")
+    path = "/vsizip/data/layers.zip/layer.shp"
+    with pytest.raises(ValueError, match="/vsizip"):
+        workspace.guard(path, "input_path")
+    with pytest.raises(ValueError, match="/vsizip"):
+        workspace.refuse_remote_in_sql(f"SELECT * FROM ST_Read('{path}')")

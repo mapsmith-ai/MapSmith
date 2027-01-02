@@ -239,15 +239,25 @@ def run_sql(
     # 1.5.x; 2.0 raises BinderException — measured 2026-12-01), i.e. a dead
     # server: checked in every mode, after the paths so ST_Read_Meta only opens
     # what the policy above admitted.
-    sql_policy.refuse_missing_gdal_layer(query, con)
-    actual_paths: list[str] = []
+    # Price every dataset before ST_Read_Meta or the query can open it. This is
+    # deliberately independent of output_path/input_paths: a preview-only SQL
+    # statement materializes attacker-controlled input just as a COPY does.
+    query_paths: list[str] = []
     if output_path or input_paths is not None:
-        seen: set[str] = set()
-        for path in sql_policy.declared_paths(query, con):
-            identity = _path_identity(path)
-            if identity not in seen:
-                seen.add(identity)
-                actual_paths.append(path)
+        query_paths = list(
+            {
+                _path_identity(path): path
+                for path in sql_policy.declared_paths(query, con)
+            }.values()
+        )
+    seen: set[tuple[str, str | None]] = set()
+    for path, layer in sql_policy.declared_zip_layers(query, con):
+        identity = (_path_identity(path), layer)
+        if identity not in seen:
+            seen.add(identity)
+            readers._refuse_costly_zip(path, layer=layer)
+    sql_policy.refuse_missing_gdal_layer(query, con)
+    actual_paths = query_paths if output_path or input_paths is not None else []
     if input_paths is not None:
         actual_by_id = {_path_identity(path): path for path in actual_paths}
         declared_by_id = {_path_identity(path): path for path in input_paths}

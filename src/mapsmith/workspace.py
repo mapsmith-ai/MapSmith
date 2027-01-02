@@ -176,6 +176,12 @@ def remote_reason(path: str) -> str | None:
     form = remote_form(path)
     if form is None:
         return None
+    if path.strip().lower().startswith("/vsizip/"):
+        return (
+            "/vsizip paths are not supported because MapSmith cannot bound the "
+            "compressed member before GDAL opens it; extract the archive and read "
+            "the extracted dataset"
+        )
     if root() is not None:
         return f"{form}s are not allowed inside a workspace"
     if remote_allowed():
@@ -199,6 +205,7 @@ def nonlocal_reason(path: str) -> str | None:
 
 
 _REMOTE_IN_TEXT = re.compile(r"(?i)(/vsi[a-z0-9_]*/|\b[a-z][a-z0-9+.-]*://)")
+_VIRTUAL_ZIP_IN_TEXT = re.compile(r"(?i)/vsizip/")
 
 
 def refuse_remote_in_sql(query: str) -> None:
@@ -221,6 +228,12 @@ def refuse_remote_in_sql(query: str) -> None:
     message; letting one statement read a cloud metadata endpoint is a worse
     day.
     """
+    if _VIRTUAL_ZIP_IN_TEXT.search(query):
+        raise DomainValueError(
+            "this SQL names a /vsizip path, which MapSmith cannot cost-check "
+            "before GDAL opens the nested member. Extract the archive and read "
+            "the extracted dataset instead."
+        )
     if root() is not None or remote_allowed():
         return
     match = _REMOTE_IN_TEXT.search(query)
@@ -247,7 +260,7 @@ def is_outside(path: str, workspace: Path) -> bool:
     return not child.startswith(ws.rstrip("\\/") + os.sep)
 
 
-def guard(path: str, arg: str) -> str:
+def guard(path: str, arg: str, *, check_crs: bool = True) -> str:
     """Validate one tool path argument; returns it unchanged (engines record
     the caller's exact strings in provenance)."""
     reason = hard_refusal_reason(path)
@@ -276,7 +289,7 @@ def guard(path: str, arg: str) -> str:
     # the preview and every reader (third audit pass, 2026-10-23).
     # Folders too: a file geodatabase and a folder of shapefiles are opened by
     # GDAL as datasets, with the SRS of every layer in them (2026-10-26).
-    if os.path.exists(path):
+    if check_crs and os.path.exists(path):
         from . import crs_policy
 
         crs_policy.refuse_declared_in_file(path)

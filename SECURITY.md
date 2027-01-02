@@ -529,6 +529,22 @@ and the DuckDB and Sedona joins, which hand the file to another engine and
 then read their own output back whole, ask first too. Unbounded in every
 release up to 0.13.0, and found by our own review after it, not reported.
 
+A ZIP archive is the second exception: its compressed size does not bound what
+GDAL materialises. Before opening a vector `.zip`, MapSmith reads the local
+headers and inflates DEFLATE members itself in bounded chunks, stopping as soon
+as the real decoded bytes exceed the allowance. It checks the stream's actual
+EOF, compressed and decoded sizes and CRC rather than trusting ZIP metadata;
+Python's own ZIP reader stops at the declared uncompressed size and cannot make
+this check. Stored members are counted and checked too; unsupported compression
+methods and inconsistent archives are refused with instructions to extract them
+first. Only after that pass does a bounded `pyogrio` pass add the feature count.
+A named Shapefile layer is priced from its own members and sidecars, not from
+other layers beside it. Ordinary reads, named layers, capped previews, join
+estimates and `run_sql` all use the same check. `/vsizip` is refused because a
+nested virtual member has no controlled archive preflight. This limits both the
+decompression work before the read and the estimated materialised frame; it is
+not a claim that every GDAL driver or every possible archive format is bounded.
+
 **What an operation writes** is bounded too, against what its inputs pay for.
 The limit is per input, and a join of a thousand points with a thousand
 polygons that all overlap writes a million rows from two files of 13 kB. Each
@@ -563,8 +579,11 @@ Not covered, and measured where it could be:
 - **The check itself**, which may use as much memory as it allows: it reads
   what the footer declares, a row group at a time, and a single value of
   100 MB stored once cost it between 500 and 850 MB before it refused.
-- **A zipped dataset**, read through GDAL and counted by nothing: 200 000
-  identical features of GeoJSON are 30 MB as written and 115 kB zipped.
+- **Nested or alternative archive paths.** The decoded-cost preflight covers
+  local vector `.zip` files. Nested `/vsizip` members are refused rather than
+  opened, and other archive formats make no decoded-cost promise. Direct plain
+  ZIP reads through DuckDB `ST_Read` depend on what the installed GDAL exposes;
+  pricing a named layer does not imply that the driver can execute that read.
 - **Sizes a footer declares.** The row counts are cross-checked; the
   uncompressed sizes are taken as written. A footer that understates them
   cannot make the count wrong, because the bytes are read, but the count then
