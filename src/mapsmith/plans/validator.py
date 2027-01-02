@@ -507,9 +507,19 @@ def _check_literal_input(
     # reads the SRS and the grid it names before anything else (fourth audit
     # pass, 2026-10-23: 21 opens from `validate_plan`, and `valid: true`).
     try:
-        from .. import crs_policy
+        if value.lower().endswith(".zip"):
+            from .. import readers
+            from ..errors import DomainValueError
 
-        crs_policy.refuse_declared_in_file(value)
+            try:
+                readers._refuse_costly_zip_stream(value)
+            except DomainValueError as exc:
+                errors.append(Issue(code="INPUT_MEMORY_LIMIT", step_id=step_id, message=f"'{arg}': {exc}"))
+                return None
+        else:
+            from .. import crs_policy
+
+            crs_policy.refuse_declared_in_file(value)
     except ValueError as exc:
         errors.append(Issue(code="CRS_REFUSED", step_id=step_id, message=f"'{arg}': {exc}"))
         return None

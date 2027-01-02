@@ -645,3 +645,34 @@ def test_workspace_sql_prices_zip_before_any_crs_read(ws, monkeypatch):
     ):
         with pytest.raises(ValueError, match=limits.MAX_INPUT_MEMORY_ENV):
             duckdb_engine.run_sql(query)
+
+
+def test_unconfined_sql_prices_zip_before_any_crs_read(monkeypatch, tmp_path):
+    from mapsmith import crs_policy, limits
+    from test_input_feature_limit import _repeated_zip
+
+    monkeypatch.delenv("MAPSMITH_WORKSPACE", raising=False)
+    archive = _repeated_zip(tmp_path / "stations.zip", 5000)
+    monkeypatch.setenv(limits.MAX_INPUT_MEMORY_ENV, "1000000")
+
+    def too_early(*args, **kwargs):
+        raise AssertionError("CRS or whole-member reading happened before ZIP pricing")
+
+    monkeypatch.setattr(ZipFile, "read", too_early)
+    monkeypatch.setattr(crs_policy, "refuse_declared_in_file", too_early)
+    path = Path(archive).as_posix()
+    queries = [
+        f"SELECT * FROM ST_Read('{path}')",
+        f"SELECT * FROM '{path}'",
+        f"SELECT * FROM ST_Read(['{path}'])",
+        f"SELECT * FROM ST_Read('{(tmp_path / '*.zip').as_posix()}')",
+        f"SELECT * FROM ST_Read_Meta('{path}')",
+    ]
+    for query in queries:
+        for output, inputs in ((None, None), (tmp_path / "result.parquet", None), (None, [archive])):
+            with pytest.raises(ValueError, match=limits.MAX_INPUT_MEMORY_ENV):
+                duckdb_engine.run_sql(
+                    query,
+                    output_path=str(output) if output is not None else None,
+                    input_paths=inputs,
+                )

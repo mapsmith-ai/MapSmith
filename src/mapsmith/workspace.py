@@ -289,7 +289,7 @@ def guard(path: str, arg: str, *, check_crs: bool = True) -> str:
     # the preview and every reader (third audit pass, 2026-10-23).
     # Folders too: a file geodatabase and a folder of shapefiles are opened by
     # GDAL as datasets, with the SRS of every layer in them (2026-10-26).
-    if check_crs and os.path.exists(path):
+    if check_crs and not str(path).lower().endswith(".zip") and os.path.exists(path):
         from . import crs_policy
 
         crs_policy.refuse_declared_in_file(path)

@@ -456,7 +456,10 @@ def _refuse_costly_zip_stream(path: str, layer: str | None = None) -> tuple[int,
     """Validate and price decoded streams without calling GDAL or the CRS reader."""
     if not str(path).lower().endswith(".zip"):
         return None
-    on_disk = bytes_on_disk(path)
+    try:
+        on_disk = bytes_on_disk(path)
+    except OSError:
+        return None
     decoded = 0
     allowance = limits.input_memory_allowance(on_disk)
     with ExitStack() as stack:
@@ -513,6 +516,8 @@ def _refuse_costly_zip(
     if not str(path).lower().endswith(".zip"):
         return None
     streamed = _streamed if _streamed is not None else _refuse_costly_zip_stream(path, layer)
+    if streamed is None:
+        return None
     decoded, on_disk = streamed
 
     import pyogrio

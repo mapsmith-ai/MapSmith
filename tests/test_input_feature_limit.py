@@ -304,6 +304,43 @@ def test_zip_cost_helpers_use_the_same_counting_pass(monkeypatch, tmp_path):
     )
 
 
+def test_mcp_zip_reads_do_not_open_crs_before_the_budget(monkeypatch, tmp_path):
+    from mapsmith import limits, server
+
+    path = tmp_path / "layers.zip"
+    small_bytes, large_bytes = _shapefile_layers_zip(path)
+    small_cost = small_bytes * limits.INPUT_MEMORY_PER_VALUE_BYTE + 2 * limits.INPUT_MEMORY_PER_ROW
+    assert small_cost < large_bytes * limits.INPUT_MEMORY_PER_VALUE_BYTE + 2000 * limits.INPUT_MEMORY_PER_ROW
+    monkeypatch.setenv(limits.MAX_INPUT_MEMORY_ENV, str(small_cost))
+    monkeypatch.setenv("MAPSMITH_WORKSPACE", str(tmp_path))
+
+    def too_early(*args, **kwargs):
+        raise AssertionError("the MCP guard inflated a member before the ZIP budget")
+
+    monkeypatch.setattr(ZipFile, "read", too_early)
+    calls = (
+        lambda: server.buffer_layer(str(path), 1, str(tmp_path / "buffer.parquet")),
+        lambda: server.describe_dataset(str(path)),
+        lambda: server.preview_map([str(path)]),
+        lambda: server.run_operation(
+            "extract_layer",
+            {"input_path": str(path), "layer": "large", "output_path": str(tmp_path / "large.parquet")},
+        ),
+    )
+    for call in calls[:-1]:
+        with pytest.raises(ValueError, match=limits.MAX_INPUT_MEMORY_ENV):
+            call()
+    result = calls[-1]()
+    assert result["ran"] is False
+    assert limits.MAX_INPUT_MEMORY_ENV in str(result["errors"])
+
+
+def test_probe_crs_returns_unknown_for_a_missing_zip(tmp_path):
+    from mapsmith import verify
+
+    assert verify.probe_crs(str(tmp_path / "missing.zip")) == verify.UNKNOWN_CRS
+
+
 def test_a_regular_grid_within_the_budget_is_read_however_well_it_compresses(
     monkeypatch, tmp_path
 ):

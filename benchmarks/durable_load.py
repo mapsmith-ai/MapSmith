@@ -49,7 +49,7 @@ from mapsmith.mcp_tasks import (  # noqa: E402
     CreateStableTaskResult,
     TaskIdParams,
 )
-from mapsmith.provenance import sha256_of  # noqa: E402
+from mapsmith.provenance import dataset_sha256, sha256_of  # noqa: E402
 
 TERMINAL = {"succeeded", "failed", "cancelled"}
 
@@ -416,18 +416,14 @@ def _artifact_errors(records: list[dict], workspace: Path) -> list[str]:
     errors = []
     for record in records:
         output = record["specification"]["output"]
-        sidecars = [
-            output,
-            Path(str(output) + ".provenance.json"),
-            Path(str(output) + ".failed.provenance.json"),
-            Path(str(output) + ".plan.json"),
-        ]
+        manifest = Path(str(output) + ".provenance.json")
+        plan_manifest = Path(str(output) + ".plan.json")
         if record.get("status") == "cancelled":
-            if any(path.exists() for path in sidecars):
+            if any(path.exists() for path in (output, manifest, plan_manifest)):
                 errors.append("UNEXPECTED_CANCELLED_ARTIFACT")
             continue
-        if record.get("status") != "succeeded":
-            errors.append("MISSING_OR_INVALID_ARTIFACT")
+        if record.get("status") != "succeeded" or not output.is_file():
+            errors.append("MISSING_EXPECTED_OUTPUT" if record.get("status") == "succeeded" else "MISSING_OR_INVALID_ARTIFACT")
             continue
         seal_path = (
             workspace / ".mapsmith" / "jobs" / str(record["job_id"]) / "attempts"
@@ -444,21 +440,27 @@ def _artifact_errors(records: list[dict], workspace: Path) -> list[str]:
         except (OSError, ValueError, KeyError, TypeError):
             errors.append("INVALID_ATTEMPT_SEAL")
             continue
-        mismatch = False
-        for final, digest in members:
-            if not final.is_file() or sha256_of(final) != digest:
-                errors.append("SEAL_DIGEST_MISMATCH")
-                mismatch = True
-                break
-        if mismatch:
+        if any(not final.is_file() or sha256_of(final) != digest for final, digest in members):
+            errors.append("SEAL_DIGEST_MISMATCH")
             continue
-        finals = [str(path) for path, _ in members]
-        if not any(path.endswith(".provenance.json") for path in finals):
+        expected_paths = {output.resolve()}
+        if record["specification"].get("operation") == "execute_plan":
+            expected_paths.add(plan_manifest.resolve())
+        member_paths = {path.resolve() for path, _ in members}
+        if not expected_paths.issubset(member_paths):
+            errors.append("MISSING_EXPECTED_OUTPUT")
+            continue
+        if not manifest.is_file():
             errors.append("MISSING_PROVENANCE")
-        if record["specification"]["operation"] == "execute_plan" and not any(
-            path.endswith(".plan.json") for path in finals
-        ):
-            errors.append("MISSING_PLAN_MANIFEST")
+            continue
+        try:
+            provenance = json.loads(manifest.read_text(encoding="utf-8"))
+            documented = provenance["output"]["sha256"]
+        except (OSError, ValueError, KeyError, TypeError):
+            errors.append("INVALID_PROVENANCE")
+            continue
+        if documented != dataset_sha256(output):
+            errors.append("PROVENANCE_DIGEST_MISMATCH")
     return errors
 
 
@@ -487,7 +489,7 @@ def _make_report(
     artifact_errors = _artifact_errors(records, workspace)
     errors = [*errors, *artifact_errors]
     artifacts_valid = not artifact_errors
-    digests_valid = "SEAL_DIGEST_MISMATCH" not in artifact_errors
+    digests_valid = not artifact_errors
     expected = {"succeeded": config.jobs - 2, "cancelled": 2, "failed": 0}
     recovered_jobs = sum(
         r.get("status") == "succeeded"
@@ -507,7 +509,7 @@ def _make_report(
         "one_job_id_per_idempotency_key": unique_ids == config.jobs,
         "every_replay_returned_the_original_job": replay_count == config.jobs and replays_match,
         "different_payload_with_the_same_key_was_rejected": conflicts_rejected == 1,
-        "preexisting_bytes_were_preserved": collisions_preserved == 1,
+        "preexisting_bytes_were_preserved": attempt_stats.get("collision_intact", True),
         "mcp_and_database_terminal_states_agree": states_match and len(database_states) == config.jobs,
         "artifacts_match_terminal_states": artifacts_valid,
         "published_provenance_matches_dataset_bytes": digests_valid,
@@ -806,6 +808,11 @@ def run_load(*, database_url: str, workspace: Path, config: LoadConfig) -> dict:
         database_states, attempt_stats = {}, {"publication_attempts": 0, "retry_attempts": 0}
         errors.append(_redact(exc, database_url, workspace))
     attempt_stats["unexpected_exits"] = counters["unexpected_exits"]
+    collision_output = workspace / "preexisting.parquet"
+    attempt_stats["collision_intact"] = (
+        collision_output.is_file()
+        and collision_output.read_bytes() == b"different preexisting bytes"
+    )
     return _make_report(
         config,
         records,

@@ -212,3 +212,85 @@ def test_malformed_seal_is_a_reported_artifact_error(tmp_path):
     ]
 
     assert durable_load._artifact_errors(records, tmp_path) == ["INVALID_ATTEMPT_SEAL"]
+
+
+def test_artifact_validation_requires_the_requested_output(tmp_path):
+    expected = tmp_path / "expected.parquet"
+    unrelated = tmp_path / "unrelated.parquet"
+    unrelated.write_bytes(b"other dataset")
+    manifest = Path(str(unrelated) + ".provenance.json")
+    manifest.write_text('{"output": {"sha256": "wrong"}}', encoding="utf-8")
+    seal = tmp_path / ".mapsmith" / "jobs" / "job" / "attempts" / "1" / "seal.json"
+    seal.parent.mkdir(parents=True)
+    seal.write_text(
+        json.dumps(
+            {
+                "attempt": 1,
+                "artifacts": [
+                    {
+                        "final_path": str(unrelated),
+                        "digest": "unused",
+                        "members": [{"final_path": str(unrelated), "digest": "unused"}],
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    records = [
+        {
+            "job_id": "job",
+            "attempt": 1,
+            "status": "succeeded",
+            "specification": {"output": expected, "expected": "succeeded"},
+        }
+    ]
+
+    assert durable_load._artifact_errors(records, tmp_path) == ["MISSING_EXPECTED_OUTPUT"]
+
+
+def test_artifact_validation_checks_the_provenance_dataset_digest(tmp_path):
+    import hashlib
+
+    output = tmp_path / "result.parquet"
+    output.write_bytes(b"actual dataset")
+    manifest = Path(str(output) + ".provenance.json")
+    manifest.write_text('{"output": {"sha256": "wrong"}}', encoding="utf-8")
+    digest = hashlib.sha256(b"actual dataset").hexdigest()
+    seal = tmp_path / ".mapsmith" / "jobs" / "job" / "attempts" / "1" / "seal.json"
+    seal.parent.mkdir(parents=True)
+    seal.write_text(
+        json.dumps(
+            {
+                "attempt": 1,
+                "artifacts": [
+                    {
+                        "final_path": str(output),
+                        "digest": digest,
+                        "members": [{"final_path": str(output), "digest": digest}],
+                    },
+                    {
+                        "final_path": str(manifest),
+                        "digest": hashlib.sha256(manifest.read_bytes()).hexdigest(),
+                        "members": [
+                            {
+                                "final_path": str(manifest),
+                                "digest": hashlib.sha256(manifest.read_bytes()).hexdigest(),
+                            }
+                        ],
+                    },
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    records = [
+        {
+            "job_id": "job",
+            "attempt": 1,
+            "status": "succeeded",
+            "specification": {"output": output, "expected": "succeeded"},
+        }
+    ]
+
+    assert durable_load._artifact_errors(records, tmp_path) == ["PROVENANCE_DIGEST_MISMATCH"]

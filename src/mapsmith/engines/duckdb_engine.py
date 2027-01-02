@@ -242,6 +242,12 @@ def run_sql(
     # Price every dataset before ST_Read_Meta or the query can open it. This is
     # deliberately independent of output_path/input_paths: a preview-only SQL
     # statement materializes attacker-controlled input just as a COPY does.
+    seen: set[tuple[str, str | None]] = set()
+    for path, layer in sql_policy.declared_zip_layers(query, con):
+        identity = (_path_identity(path), layer)
+        if identity not in seen:
+            seen.add(identity)
+            readers._refuse_costly_zip(path, layer=layer)
     query_paths: list[str] = []
     if output_path or input_paths is not None:
         query_paths = list(
@@ -250,12 +256,6 @@ def run_sql(
                 for path in sql_policy.declared_paths(query, con)
             }.values()
         )
-    seen: set[tuple[str, str | None]] = set()
-    for path, layer in sql_policy.declared_zip_layers(query, con):
-        identity = (_path_identity(path), layer)
-        if identity not in seen:
-            seen.add(identity)
-            readers._refuse_costly_zip(path, layer=layer)
     sql_policy.refuse_missing_gdal_layer(query, con)
     actual_paths = query_paths if output_path or input_paths is not None else []
     if input_paths is not None:

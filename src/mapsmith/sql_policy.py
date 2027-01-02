@@ -428,13 +428,19 @@ def declared_paths(query: str, con: Any) -> list[str]:
 
 def declared_zip_layers(query: str, con: Any) -> list[tuple[str, str | None]]:
     """Every resolved ZIP read site and its optional literal ``ST_Read`` layer."""
+    from . import readers
+
     raw = con.execute("SELECT json_serialize_sql(?::VARCHAR)", [query]).fetchall()[0][0]
     selections = []
 
     def collect(path: str, layer: str | None) -> None:
         selections.append((path, layer))
 
-    _walk(json.loads(raw), set(), con, on_zip=collect)
+    def check(path: str, layer: str | None) -> None:
+        readers._refuse_costly_zip_stream(path, layer)
+        collect(path, layer)
+
+    _walk(json.loads(raw), set(), con, on_zip=check)
     return selections
 
 
