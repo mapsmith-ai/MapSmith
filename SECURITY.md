@@ -579,8 +579,11 @@ Not covered, and measured where it could be:
 - **The check itself**, which may use as much memory as it allows: it reads
   what the footer declares, a row group at a time, and a single value of
   100 MB stored once cost it between 500 and 850 MB before it refused.
-- **A zipped dataset**, read through GDAL and counted by nothing: 200 000
-  identical features of GeoJSON are 30 MB as written and 115 kB zipped.
+- **Nested or alternative archive paths.** The decoded-cost preflight covers
+  local vector `.zip` files. Nested `/vsizip` members are refused rather than
+  opened, and other archive formats make no decoded-cost promise. Direct plain
+  ZIP reads through DuckDB `ST_Read` depend on what the installed GDAL exposes;
+  pricing a named layer does not imply that the driver can execute that read.
 - **Sizes a footer declares.** The row counts are cross-checked; the
   uncompressed sizes are taken as written. A footer that understates them
   cannot make the count wrong, because the bytes are read, but the count then

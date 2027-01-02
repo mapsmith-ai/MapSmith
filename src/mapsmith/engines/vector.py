@@ -45,6 +45,7 @@ def _write(gdf: gpd.GeoDataFrame, output_path: str) -> None:
 
 
 def describe(path: str) -> dict[str, Any]:
+    readers._refuse_costly_zip(path)
     layers = readers.ambiguous_layers(path)
     if layers:
         # Inspection is the one place a multi-layer container is NOT refused:

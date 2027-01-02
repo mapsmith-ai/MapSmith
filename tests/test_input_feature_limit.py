@@ -181,12 +181,60 @@ def test_a_zip_is_refused_by_real_decoded_bytes_before_a_frame_is_opened(monkeyp
         raise AssertionError("the archive was materialised before its cost was refused")
 
     monkeypatch.setattr(readers.gpd, "read_file", never)
+    monkeypatch.setattr(readers.crs_policy, "refuse_declared_in_file", never)
+    monkeypatch.setattr(ZipFile, "read", never)
     import pyogrio
 
     monkeypatch.setattr(pyogrio, "read_info", never)
+    monkeypatch.setattr(pyogrio, "list_layers", never)
     with pytest.raises(ValueError, match=limits.MAX_INPUT_MEMORY_ENV) as refusal:
         readers.read_vector(path)
     assert "holds 0 rows" not in str(refusal.value)
+
+
+def test_all_reader_variants_price_the_stream_before_gdal(monkeypatch, tmp_path):
+    path = _repeated_zip(tmp_path / "stations.zip", 5000)
+    monkeypatch.setenv(limits.MAX_INPUT_MEMORY_ENV, "1000000")
+
+    def never(*args, **kwargs):
+        raise AssertionError("GDAL or the CRS reader saw the archive before its cost")
+
+    monkeypatch.setattr(readers.crs_policy, "refuse_declared_in_file", never)
+    monkeypatch.setattr(ZipFile, "read", never)
+    import pyogrio
+
+    monkeypatch.setattr(pyogrio, "read_info", never)
+    monkeypatch.setattr(pyogrio, "list_layers", never)
+    for call in (
+        lambda: readers.read_vector_capped(path, 1),
+        lambda: readers.read_named_layer(path, "stations"),
+    ):
+        with pytest.raises(ValueError, match=limits.MAX_INPUT_MEMORY_ENV):
+            call()
+
+
+def test_crs_probe_does_not_inflate_the_archive_before_its_budget(monkeypatch, tmp_path):
+    from mapsmith import verify
+
+    path = _repeated_zip(tmp_path / "stations.zip", 5000)
+    monkeypatch.setenv(limits.MAX_INPUT_MEMORY_ENV, "1000000")
+
+    def whole_member_read_was_too_early(*args, **kwargs):
+        raise AssertionError("the CRS probe inflated a member before the budget refusal")
+
+    monkeypatch.setattr(ZipFile, "read", whole_member_read_was_too_early)
+    assert verify.probe_crs(path) == verify.UNKNOWN_CRS
+
+
+def test_describe_dataset_prices_a_multi_layer_zip(monkeypatch, tmp_path):
+    from mapsmith.engines import vector
+
+    path = tmp_path / "layers.zip"
+    _shapefile_layers_zip(path)
+    monkeypatch.setenv(limits.MAX_INPUT_MEMORY_ENV, "1")
+
+    with pytest.raises(ValueError, match=limits.MAX_INPUT_MEMORY_ENV):
+        vector.describe(str(path))
 
 
 def test_a_zip_feature_count_is_added_after_the_bounded_decompression_pass(monkeypatch, tmp_path):

@@ -565,3 +565,37 @@ def test_run_sql_preflights_a_zip_before_preview_and_copy(ws, monkeypatch):
     with pytest.raises(ValueError, match=limits.MAX_INPUT_MEMORY_ENV):
         duckdb_engine.run_sql(query, output_path=str(output))
     assert not output.exists()
+
+
+def test_run_sql_charges_only_the_named_zip_layer(ws, monkeypatch):
+    from mapsmith import limits, readers
+    from test_input_feature_limit import _shapefile_layers_zip
+
+    archive = ws / "layers.zip"
+    small_bytes, large_bytes = _shapefile_layers_zip(archive)
+    small_cost = small_bytes * limits.INPUT_MEMORY_PER_VALUE_BYTE + 2 * limits.INPUT_MEMORY_PER_ROW
+    large_cost = large_bytes * limits.INPUT_MEMORY_PER_VALUE_BYTE + 2000 * limits.INPUT_MEMORY_PER_ROW
+    assert small_cost < large_cost
+    monkeypatch.setenv(limits.MAX_INPUT_MEMORY_ENV, str(small_cost))
+    query = f"SELECT * FROM ST_Read('{archive.as_posix()}', layer := 'small')"
+    checked = []
+    real_check = readers._refuse_costly_zip
+
+    def checked_zip(path, layer=None):
+        checked.append((path, layer))
+        return real_check(path, layer=layer)
+
+    class Prechecked(Exception):
+        pass
+
+    def stop_after_pricing(*args, **kwargs):
+        raise Prechecked
+
+    monkeypatch.setattr(readers, "_refuse_costly_zip", checked_zip)
+    monkeypatch.setattr(duckdb_engine.sql_policy, "refuse_missing_gdal_layer", stop_after_pricing)
+    for output in (None, ws / "result.parquet"):
+        with pytest.raises(Prechecked):
+            duckdb_engine.run_sql(
+                query, output_path=str(output) if output is not None else None
+            )
+        assert checked[-1] == (archive.as_posix(), "small")

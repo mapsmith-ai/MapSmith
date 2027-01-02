@@ -81,8 +81,10 @@ def native_geometry_column(path: str) -> tuple[str, str] | None:
     return found[0] if found else None
 
 
-def _refuse_declared(path: str) -> None:
+def _refuse_declared(path: str, *, _zip_checked: bool = False) -> None:
     """Refuse a file whose declared coordinate system names a file or a host, before opening it."""
+    if not _zip_checked:
+        _refuse_costly_zip_stream(path)
     crs_policy.refuse_declared_in_file(path)
 
 
@@ -348,12 +350,13 @@ def read_vector(path: str) -> gpd.GeoDataFrame:
     :func:`read_vector_or_table`: verification prefers the stem-named layer of
     outputs MapSmith wrote and named itself.
     """
-    _refuse_declared(path)
+    streamed = _refuse_costly_zip_stream(path)
+    _refuse_declared(path, _zip_checked=streamed is not None)
     if str(path).lower().endswith(".parquet"):
         _refuse_more_rows_than_the_file_pays_for(path)
         return _checked(_read_geoparquet(path, allow_no_geometry=False), path)
     refuse_ambiguous_container(path)
-    _refuse_costly_zip(path)
+    _refuse_costly_zip(path, _streamed=streamed)
     return _checked(gpd.read_file(path), path)
 
 
@@ -449,14 +452,8 @@ def _stream_zip_member(raw: Any, path: str, member: ZipInfo, emit: Any) -> None:
         raise _zip_metadata_error(path, member, "has the wrong compressed size")
 
 
-def _refuse_costly_zip(path: str, layer: str | None = None) -> tuple[int, int, int, int] | None:
-    """Price a ZIP by its real decoded stream, then by its feature rows.
-
-    Python's ZipExtFile stops at the declared uncompressed size, so it cannot
-    detect a stream that hides more output behind smaller metadata. Read local
-    headers and inflate DEFLATE independently with bounded output chunks. Check
-    the real EOF, compressed size, decoded size and CRC before OGR sees the path.
-    """
+def _refuse_costly_zip_stream(path: str, layer: str | None = None) -> tuple[int, int] | None:
+    """Validate and price decoded streams without calling GDAL or the CRS reader."""
     if not str(path).lower().endswith(".zip"):
         return None
     on_disk = bytes_on_disk(path)
@@ -498,6 +495,25 @@ def _refuse_costly_zip(path: str, layer: str | None = None) -> tuple[int, int, i
                 raise _zip_metadata_error(path, member, "has the wrong decoded size")
             if member_crc != member.CRC:
                 raise _zip_metadata_error(path, member, "has the wrong CRC")
+    return decoded, on_disk
+
+
+def _refuse_costly_zip(
+    path: str,
+    layer: str | None = None,
+    _streamed: tuple[int, int] | None = None,
+) -> tuple[int, int, int, int] | None:
+    """Price a ZIP by its real decoded stream, then by its feature rows.
+
+    Python's ZipExtFile stops at the declared uncompressed size, so it cannot
+    detect a stream that hides more output behind smaller metadata. Read local
+    headers and inflate DEFLATE independently with bounded output chunks. Check
+    the real EOF, compressed size, decoded size and CRC before OGR sees the path.
+    """
+    if not str(path).lower().endswith(".zip"):
+        return None
+    streamed = _streamed if _streamed is not None else _refuse_costly_zip_stream(path, layer)
+    decoded, on_disk = streamed
 
     import pyogrio
 
@@ -1000,6 +1016,8 @@ def read_named_layer(path: str, layer: str) -> gpd.GeoDataFrame:
             f"{path} is a GeoParquet: a single dataset, with no layers to choose "
             "between. Read it directly — there is nothing to extract."
         )
+    streamed = _refuse_costly_zip_stream(path, layer)
+    _refuse_declared(path, _zip_checked=streamed is not None)
     available = gpkg_layers(path)
     if not available:
         raise DomainValueError(
@@ -1013,8 +1031,7 @@ def read_named_layer(path: str, layer: str) -> gpd.GeoDataFrame:
             "names are case-sensitive; describe_dataset lists them with their "
             "feature counts and geometry types."
         )
-    _refuse_declared(path)
-    _refuse_costly_zip(path, layer=layer)
+    _refuse_costly_zip(path, layer=layer, _streamed=streamed)
     return _checked(gpd.read_file(path, layer=layer), path)
 
 
@@ -1071,8 +1088,10 @@ def read_vector_capped(path: str, cap: int) -> tuple[gpd.GeoDataFrame, int, list
 
     import pyogrio
 
+    streamed = _refuse_costly_zip_stream(path)
+    _refuse_declared(path, _zip_checked=streamed is not None)
     refuse_ambiguous_container(path)
-    _refuse_costly_zip(path)
+    _refuse_costly_zip(path, _streamed=streamed)
     info = pyogrio.read_info(path)
     total = int(info.get("features") or -1)
     meta_bounds = info.get("total_bounds")
@@ -1081,7 +1100,6 @@ def read_vector_capped(path: str, cap: int) -> tuple[gpd.GeoDataFrame, int, list
         total = len(gdf)
         bounds = [float(v) for v in gdf.total_bounds] if total else None
         return gdf.head(cap), total, bounds
-    _refuse_declared(path)
     return _checked(gpd.read_file(path, max_features=cap), path), total, [float(v) for v in meta_bounds]
 
 

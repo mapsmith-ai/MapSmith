@@ -426,6 +426,30 @@ def declared_paths(query: str, con: Any) -> list[str]:
     return paths
 
 
+def declared_st_read_layers(query: str, con: Any) -> list[tuple[str, str | None]]:
+    """Literal ``(path, layer)`` selections, with ``None`` meaning the whole archive."""
+    raw = con.execute("SELECT json_serialize_sql(?::VARCHAR)", [query]).fetchall()[0][0]
+    selections = []
+    for node in _functions_named(json.loads(raw), "st_read"):
+        children = _function_children(node)
+        if not children:
+            continue
+        path = _constant(children[0])
+        if path is None or path[0] != "VARCHAR" or path[1] is None:
+            continue
+        layer_node = _named_argument(children, "layer")
+        layer_constant = _constant(layer_node) if layer_node is not None else None
+        layer = (
+            str(layer_constant[1])
+            if layer_constant is not None
+            and layer_constant[0] == "VARCHAR"
+            and layer_constant[1] is not None
+            else None
+        )
+        selections.append((str(path[1]), layer))
+    return selections
+
+
 def _walk(
     node: Any,
     ctes: set[str],

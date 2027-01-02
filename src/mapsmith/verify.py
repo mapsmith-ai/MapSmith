@@ -56,6 +56,10 @@ def probe_crs(path: str) -> str:
     be determined.
     """
     lower = str(path).lower()
+    try:
+        readers._refuse_costly_zip_stream(str(path))
+    except DomainValueError:
+        return UNKNOWN_CRS
     # Defence in depth behind `workspace.guard`: a file whose declared SRS
     # names a grid is not probed, because the probe opens the grid.
     from . import crs_policy
@@ -71,8 +75,6 @@ def probe_crs(path: str) -> str:
                 return UNKNOWN_CRS
             with rasterio.open(path) as ds:
                 return str(ds.crs) if ds.crs else UNKNOWN_CRS
-        from . import readers
-
         if readers.ambiguous_layers(str(path)):
             # A container with no chosen layer has no single CRS to report.
             # Reporting the first layer's would have the dispatcher and the
